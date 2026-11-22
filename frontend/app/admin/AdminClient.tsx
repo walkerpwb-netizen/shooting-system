@@ -18,8 +18,9 @@ import PaymentsPanel from "./PaymentsPanel";
 import AutopaySettingsPanel from "./AutopaySettingsPanel";
 import ShopsPanel from "./ShopsPanel";
 import MetaNewsPanel from "./MetaNewsPanel";
+import ExternalVisitsPanel from "./ExternalVisitsPanel";
 
-type AdminTab = "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "codex" | "qr-scanner" | "target-photo" | "pdf-test" | "test-data";
+type AdminTab = "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "external-visits" | "codex" | "qr-scanner" | "target-photo" | "pdf-test" | "test-data";
 type UserSortField = "name" | "status" | "role" | "club" | "account" | "phone";
 type SortDirection = "asc" | "desc";
 type CodexChatRole = "user" | "assistant";
@@ -753,7 +754,7 @@ export default function AdminClient({
       return;
     }
 
-    if (activeTab === "payments" || activeTab === "autopay" || activeTab === "shops" || activeTab === "meta") {
+    if (activeTab === "payments" || activeTab === "autopay" || activeTab === "shops" || activeTab === "meta" || activeTab === "external-visits") {
       return;
     }
 
@@ -3468,7 +3469,7 @@ export default function AdminClient({
           </div>
         )}
 
-        {activeTab === "meta" ? <MetaNewsPanel /> : activeTab === "shops" ? <ShopsPanel /> : activeTab === "autopay" ? <AutopaySettingsPanel /> : activeTab === "payments" ? <PaymentsPanel /> : loading ? (
+        {activeTab === "external-visits" ? <ExternalVisitsPanel /> : activeTab === "meta" ? <MetaNewsPanel /> : activeTab === "shops" ? <ShopsPanel /> : activeTab === "autopay" ? <AutopaySettingsPanel /> : activeTab === "payments" ? <PaymentsPanel /> : loading ? (
           <p className="text-gray-400">
             Ładowanie panelu administratora...
           </p>

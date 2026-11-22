@@ -20,6 +20,7 @@ from payment_reports import build_payments_router
 from autopay_config import build_autopay_settings_router
 from gun_shops import build_gun_shops_router
 from meta_news import build_meta_news_router, sync_loop as meta_news_sync_loop
+from external_visits import build_external_visit_router, scan_loop as external_visit_scan_loop
 from premium_access import effective_premium_until, effective_premium_until_iso, included_premium_packages, has_paid_publication, activate_due_premium_orders, premium_display_fields, pending_paid_premium_orders
 from mailer import (
     ACTIVATION_LINK_PLACEHOLDER,
@@ -212,6 +213,22 @@ async def start_refund_status_worker():
 @app.on_event("startup")
 async def start_meta_news_worker():
     app.state.meta_news_task = asyncio.create_task(meta_news_sync_loop())
+
+
+@app.on_event("startup")
+async def start_external_visits_worker():
+    app.state.external_visit_task = asyncio.create_task(external_visit_scan_loop())
+
+
+@app.on_event("shutdown")
+async def stop_external_visits_worker():
+    task = getattr(app.state, "external_visit_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 @app.on_event("shutdown")
@@ -10332,6 +10349,7 @@ app.include_router(build_payments_router(get_db, get_current_admin, seller_detai
 app.include_router(build_autopay_settings_router(get_current_admin, get_db))
 app.include_router(build_gun_shops_router(get_db, get_current_admin, get_current_user))
 app.include_router(build_meta_news_router(get_db, get_current_admin))
+app.include_router(build_external_visit_router(get_db, get_current_admin))
 
 
 @app.get("/home-screens")

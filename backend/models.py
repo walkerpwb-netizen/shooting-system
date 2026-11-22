@@ -772,6 +772,35 @@ class ShootingRange(Base):
     )
 
 
+class ExternalVisitDaily(Base):
+    __tablename__ = "external_visit_daily"
+    __table_args__ = (UniqueConstraint("day", "path", "source", name="uq_external_visit_daily"),)
+
+    id = Column(Integer, primary_key=True)
+    day = Column(Date, nullable=False, index=True)
+    path = Column(String(255), nullable=False)
+    source = Column(String(253), nullable=False)
+    requests = Column(Integer, nullable=False)
+
+
+class ExternalVisitCursor(Base):
+    __tablename__ = "external_visit_cursors"
+
+    file_key = Column(String(100), primary_key=True)
+    offset = Column(Integer, nullable=False)
+    digest = Column(String(64), nullable=False)
+    last_seen_at = Column(String(40), nullable=False)
+
+
+class ExternalVisitState(Base):
+    __tablename__ = "external_visit_state"
+
+    id = Column(Integer, primary_key=True)
+    earliest_log_at = Column(String(40), nullable=True)
+    last_scan_at = Column(String(40), nullable=True)
+    last_error = Column(String(255), nullable=True)
+
+
 class MetaNewsPost(Base):
     __tablename__ = "meta_news_posts"
     __table_args__ = (UniqueConstraint("source", "source_id", name="uq_meta_news_source_id"),)
