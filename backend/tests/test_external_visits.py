@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import create_engine
@@ -84,6 +85,28 @@ class ExternalVisitTests(unittest.TestCase):
         self.scan()
         with self.factory() as db:
             self.assertEqual(db.query(ExternalVisitDaily).one().requests, 1)
+
+    def test_rotation_between_discovery_and_open_does_not_duplicate(self):
+        active = self.directory / 'access.log'
+        rotated = self.directory / 'access.log.1'
+        active.write_bytes(line(ref='https://facebook.com/'))
+        original_open = Path.open
+        rotated_once = False
+        def open_after_rotation(path, *args, **kwargs):
+            nonlocal rotated_once
+            if path == active and args and args[0] == 'rb' and not rotated_once:
+                rotated_once = True
+                active.rename(rotated)
+                active.write_bytes(line(ref='https://instagram.com/'))
+            return original_open(path, *args, **kwargs)
+        with patch.object(Path, 'open', open_after_rotation):
+            with self.factory() as db:
+                ingest(db, [active], self.now)
+        self.assertTrue(rotated_once)
+        self.scan(); self.scan()
+        with self.factory() as db:
+            rows = db.query(ExternalVisitDaily).all()
+            self.assertEqual(sum(row.requests for row in rows), 2)
 
     def test_failed_scan_can_roll_back_without_partial_counts(self):
         active = self.directory / 'access.log'; active.write_bytes(line()); self.scan()

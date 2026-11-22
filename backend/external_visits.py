@@ -6,6 +6,7 @@ import fcntl
 import gzip
 import hashlib
 import ipaddress
+import os
 from pathlib import Path
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -83,13 +84,18 @@ def log_files(directory):
 
 
 def read_log(path):
-    opener = gzip.open if path.name.endswith('.gz') else open
-    with opener(path, 'rb') as stream:
-        data = stream.read(MAX_LOG_BYTES + 1)
+    # Bind the checkpoint to the opened file, even if rotation renames it.
+    with path.open('rb') as raw:
+        stat = os.fstat(raw.fileno())
+        if path.name.endswith('.gz'):
+            with gzip.GzipFile(fileobj=raw, mode='rb') as stream:
+                data = stream.read(MAX_LOG_BYTES + 1)
+        else:
+            data = raw.read(MAX_LOG_BYTES + 1)
     if len(data) > MAX_LOG_BYTES:
         raise RuntimeError('Log przekracza limit bezpiecznego odczytu.')
     end = data.rfind(b'\n') + 1
-    return data[:end]
+    return data[:end], f'{stat.st_dev}:{stat.st_ino}'
 
 
 def ingest(db, files, now):
@@ -103,9 +109,7 @@ def ingest(db, files, now):
     increments = Counter()
     earliest = datetime.fromisoformat(state.earliest_log_at) if state.earliest_log_at else None
     for path in files:
-        stat = path.stat()
-        key = f'{stat.st_dev}:{stat.st_ino}'
-        data = read_log(path)
+        data, key = read_log(path)
         # Match a consumed prefix even if logrotate compressed and renamed it.
         previous = cursors.get(key)
         if previous and previous.offset <= len(data) and hashlib.sha256(data[:previous.offset]).hexdigest() == previous.digest:
