@@ -141,7 +141,7 @@ export default async function CompetitionsPage({
         </div>
 
         <p className="mb-6 text-zinc-600 dark:text-gray-400">
-          Aby się zapisać, otwórz szczegóły wydarzenia i zaloguj się. Dostępność zapisów, limit miejsc i termin określa dane wydarzenie.
+          Aby się zapisać, wybierz „Zapisz się” przy wydarzeniu i zaloguj się. Dostępność zapisów, limit miejsc i termin określa dane wydarzenie.
           {" "}<Link href="/jak-sie-zapisac" className="font-semibold text-green-700 underline dark:text-green-300">Instrukcja zapisów</Link>.
         </p>
 
@@ -185,6 +185,7 @@ export default async function CompetitionsPage({
 
         <CompetitionList
           competitions={visibleCompetitions}
+          showJoinButton={activeTab.key === "upcoming"}
           emptyMessage={activeTab.empty}
           dateSortDirection={activeTab.key === "finished" ? "desc" : "asc"}
           mapHref={`/competitions/map?status=${activeTab.key === "joined" ? "upcoming" : activeTab.key}`}

@@ -36,6 +36,7 @@ type CompetitionListProps = {
   onlyMyEntries?: boolean;
   entriesEndpoint?: string;
   detailsHrefBase?: string;
+  showJoinButton?: boolean;
   labels?: {
     filterPlaceholder?: string;
     mapButton?: string;
@@ -83,6 +84,7 @@ export default function CompetitionList({
   onlyMyEntries = false,
   entriesEndpoint = "/competitions/my-entries",
   detailsHrefBase = "/competitions",
+  showJoinButton = false,
   labels,
 }: CompetitionListProps) {
   const [nameFilter, setNameFilter] = useState("");
@@ -225,6 +227,7 @@ export default function CompetitionList({
               entryType={entryTypes[String(competition.id)] || ""}
               detailsHrefBase={detailsHrefBase}
               shareTitle={labels?.shareTitle}
+              showJoinButton={showJoinButton}
             />
           ))}
         </div>

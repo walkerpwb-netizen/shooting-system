@@ -20,6 +20,7 @@ type CompetitionPageProps = {
   params: Promise<{
     id: string;
   }>;
+  searchParams: Promise<{ join?: string }>;
 };
 
 type Discipline = {
@@ -123,8 +124,10 @@ export async function generateMetadata({
 
 export default async function CompetitionPage({
   params,
+  searchParams,
 }: CompetitionPageProps) {
   const { id } = await params;
+  const { join } = await searchParams;
   const competition = await getCompetition(id);
 
   if (!competition) {
@@ -269,6 +272,7 @@ export default async function CompetitionPage({
             </section>
           )}
 
+          <div id="competition-join-top" />
           <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <h2 className="text-2xl font-bold mb-4">
               Konkurencje
@@ -316,6 +320,7 @@ export default async function CompetitionPage({
 
         <JoinCompetitionPanel
           competitionId={competition.id}
+          openFromList={join === "1"}
           competitionName={competition.name}
           competitionOrganizerName={competition.organizer_full_name || ""}
           clubDiscountEnabled={Boolean(competition.club_discount_enabled)}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -68,6 +69,7 @@ type ProfileState = {
 
 type JoinCompetitionPanelProps = {
   competitionId: number;
+  openFromList?: boolean;
   eventType?: "competition" | "training";
   detailsHrefBase?: string;
   competitionEntryFee: string;
@@ -86,6 +88,7 @@ type JoinCompetitionPanelProps = {
 
 export default function JoinCompetitionPanel({
   competitionId,
+  openFromList = false,
   eventType = "competition",
   detailsHrefBase = "/competitions",
   competitionEntryFee,
@@ -102,11 +105,17 @@ export default function JoinCompetitionPanel({
   disciplines,
 }: JoinCompetitionPanelProps) {
   const router = useRouter();
+  const handledListRequest = useRef(false);
+  const topJoinTarget = useSyncExternalStore(
+    () => () => {},
+    () => document.getElementById("competition-join-top"),
+    () => null
+  );
 
   const [participants, setParticipants] = useState(initialParticipants);
   const [loading, setLoading] = useState(false);
   const [noticeMessage, setNoticeMessage] = useState("");
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(openFromList);
   const participation = useCompetitionParticipation();
   const [profileState, setProfileState] = useState<ProfileState>({
     authSnapshot: "",
@@ -623,8 +632,35 @@ export default function JoinCompetitionPanel({
     setShowForm(true);
   }
 
+  useEffect(() => {
+    if (!openFromList || handledListRequest.current || !sessionChecked || authStatePending) return;
+    handledListRequest.current = true;
+    if (!hasStoredSession) {
+      const returnPath = `${competitionPath}?join=1`;
+      storeAuthRedirectPath(returnPath);
+      router.push(buildAuthPath("/login", returnPath));
+      return;
+    }
+    window.history.replaceState(null, "", competitionPath);
+    document.getElementById("competition-registration")?.scrollIntoView();
+  }, [openFromList, sessionChecked, authStatePending, hasStoredSession, competitionPath, router]);
+
   return (
-    <aside className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-5">
+    <aside id="competition-registration" className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-5">
+      {topJoinTarget && registrationOpen && !showForm && !waitingForOrganizerApproval && !userIsJoined && createPortal(
+        <button
+          type="button"
+          onClick={() => {
+            openJoinForm();
+            if (hasStoredSession) document.getElementById("competition-registration")?.scrollIntoView();
+          }}
+          disabled={authStatePending || participantLimitReached}
+          className="w-full rounded-xl bg-green-800 py-4 font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {authStatePending ? "Sprawdzanie zapisu..." : participantLimitReached ? "Limit miejsc osiągnięty" : "Zapisz się"}
+        </button>,
+        topJoinTarget
+      )}
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-2xl font-bold">
           {eventLabels.participants}
@@ -661,7 +697,7 @@ export default function JoinCompetitionPanel({
             </p>
           )}
         </div>
-      ) : showForm ? (
+      ) : showForm && !authStatePending && !userIsJoined && !waitingForOrganizerApproval && !participantLimitReached ? (
         <div className="rounded-xl border border-zinc-200 p-4 space-y-4 dark:border-zinc-700">
           <h3 className="font-bold">
             {eventLabels.joinTitle}

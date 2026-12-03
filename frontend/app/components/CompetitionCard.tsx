@@ -22,6 +22,7 @@ type CompetitionCardProps = {
   entryType?: string;
   detailsHrefBase?: string;
   shareTitle?: string;
+  showJoinButton?: boolean;
 };
 
 export default function CompetitionCard({
@@ -41,6 +42,7 @@ export default function CompetitionCard({
   entryType = "",
   detailsHrefBase = "/competitions",
   shareTitle,
+  showJoinButton = false,
 }: CompetitionCardProps) {
   const isTraining = eventType === "training";
   const joinedAsShooter = entryType === "shooter";
@@ -146,6 +148,15 @@ export default function CompetitionCard({
             className="ui-button rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white transition hover:bg-blue-600"
           >
             {isTraining ? "Obsługuj szkolenie" : "Sędziuj zawody"}
+          </Link>
+        )}
+
+        {showJoinButton && status === "published" && (
+          <Link
+            href={`${detailsHrefBase}/${id}?join=1`}
+            className="ui-button rounded-xl bg-green-800 px-4 py-2 font-semibold text-white transition hover:bg-green-700"
+          >
+            Zapisz się
           </Link>
         )}
 
