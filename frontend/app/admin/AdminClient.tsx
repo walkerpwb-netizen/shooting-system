@@ -3587,7 +3587,7 @@ export default function AdminClient({
               </p>
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-x-auto">
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-zinc-800 px-5 py-4 text-sm font-bold text-gray-400">
                 <span>Sortuj:</span>
                 {([ ["name", "Użytkownik"], ["status", "Status"], ["role", "Rola"], ["club", "Klub"], ["account", "Konto"], ["phone", "Telefon"] ] as const).map(([key, label]) => (
@@ -3597,18 +3597,26 @@ export default function AdminClient({
                 ))}
               </div>
 
+              <div aria-hidden="true" className="grid min-w-[1100px] grid-cols-[2fr_0.65fr_1.2fr_1fr_0.8fr_1fr_1fr_auto] gap-4 border-b border-zinc-800 px-5 py-3 text-sm font-bold text-gray-400">
+                { ["Użytkownik", "Status", "Role", "Klub", "Konto", "Telefon", "Prośba", ""].map((label, index) => <span key={index}>{label}</span>) }
+              </div>
             {filteredUsers.length === 0 ? (
               <p className="px-5 py-6 text-gray-400">
                 Brak użytkowników pasujących do wybranych filtrów.
               </p>
             ) : filteredUsers.map((user) => (
               <details key={user.id} className={`group border-b border-zinc-800 last:border-b-0 ${user.requested_role ? "bg-yellow-950/20" : ""}`}>
-                <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-green-400 [&::-webkit-details-marker]:hidden">
-                  <span className="min-w-0 truncate font-bold text-white" title={getUserName(user)}>{getUserName(user)}</span>
-                  <span className="min-w-0 flex-1 truncate text-sm text-gray-400" title={user.email}>{user.email}</span>
-                  <span className={`shrink-0 text-sm font-bold ${user.status === "online" ? "text-green-400" : "text-gray-500"}`}>{user.status === "online" ? "online" : "offline"}</span>
-                  {user.requested_role && <span className="shrink-0 text-sm font-semibold text-yellow-200">Prośba</span>}
-                  <span aria-hidden="true" className="shrink-0 text-gray-400 transition-transform group-open:rotate-180">▾</span>
+                <summary className="grid min-w-[1100px] cursor-pointer list-none grid-cols-[2fr_0.65fr_1.2fr_1fr_0.8fr_1fr_1fr_auto] items-center gap-4 px-5 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-green-400 [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0 truncate font-bold text-white" title={`${getUserName(user)} — ${user.email}`}>
+                    {getUserName(user)}{getUserName(user) !== user.email && <span className="ml-2 font-normal text-gray-400">{user.email}</span>}
+                  </span>
+                  <span className={`truncate text-sm font-bold ${user.status === "online" ? "text-green-400" : "text-gray-500"}`}>{user.status === "online" ? "online" : "offline"}</span>
+                  <span className="min-w-0 truncate text-sm text-gray-300" title={getUserRoles(user).map((role) => roleLabels[role] || role).join(", ")}>{getUserRoles(user).map((role) => roleLabels[role] || role).join(", ")}</span>
+                  <span className="min-w-0 truncate text-gray-300" title={user.club || "brak"}>{user.club || "brak"}</span>
+                  <span className={`truncate ${user.is_active ? "text-green-400" : "text-red-400"}`}>{user.password_reset_required ? "reset hasła" : user.is_active ? "aktywne" : "nieaktywne"}</span>
+                  <span className="min-w-0 truncate text-gray-300" title={user.phone_number || "brak"}>{user.phone_number || "brak"}</span>
+                  <span className="min-w-0 truncate text-sm text-yellow-200" title={user.requested_role ? requestedRoleLabels[user.requested_role] || user.requested_role : "brak"}>{user.requested_role ? requestedRoleLabels[user.requested_role] || user.requested_role : "brak"}</span>
+                  <span aria-hidden="true" className="text-gray-400 transition-transform group-open:rotate-180">▾</span>
                 </summary>
                 <div className="overflow-x-auto border-t border-zinc-800">
                   <div className="grid min-w-[1440px] grid-cols-[1.4fr_0.7fr_1fr_1fr_0.9fr_1fr_0.9fr_1.1fr_1.1fr] gap-4 px-5 pt-4 text-sm font-bold text-gray-400">
