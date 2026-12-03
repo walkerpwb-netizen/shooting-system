@@ -133,7 +133,14 @@ export default function PaymentTransactionsPanel({ onPaymentUpdated }: { onPayme
     {data ? <>
       <div className="flex flex-wrap gap-2" aria-label="Liczba transakcji według statusów">{Object.entries(labels).filter(([key]) => key !== "unknown" || data.counts.unknown > 0).map(([key, label]) => <p key={key} className={`rounded-xl border px-3 py-2 text-sm ${badge(key as Status)}`}>{label}: <strong>{data.counts[key as Status]}</strong></p>)}</div>
       <p className="text-sm text-zinc-400">Znaleziono: {data.total} · Odczyt listy: {date(data.updated_at)} · Liczniki uwzględniają wyszukiwanie i wszystkie statusy.</p>
-      {data.entries.length === 0 ? <p className="rounded-xl border border-zinc-700 p-5 text-zinc-300">Brak transakcji dla wybranych filtrów.</p> : <div className="space-y-4">{data.entries.map((entry) => <article key={entry.id} aria-label={`Transakcja ${entry.id}`} className="min-w-0 space-y-4 rounded-xl border border-zinc-700 bg-zinc-900 p-4">
+      {data.entries.length === 0 ? <p className="rounded-xl border border-zinc-700 p-5 text-zinc-300">Brak transakcji dla wybranych filtrów.</p> : <div className="space-y-4">{data.entries.map((entry) => <details key={entry.id} className="group min-w-0 rounded-xl border border-zinc-700 bg-zinc-900">
+        <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2 px-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:grid-cols-[minmax(0,2fr)_minmax(7rem,1fr)_minmax(0,1fr)_auto] sm:gap-4 [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 truncate font-semibold" title={entry.payer_name || entry.payer_email || "Konto usunięte"}>{entry.payer_name || entry.payer_email || "Konto usunięte"}</span>
+          <span className="whitespace-nowrap font-bold">{new Intl.NumberFormat("pl-PL", { style: "currency", currency: entry.currency }).format(Number(entry.amount))}</span>
+          <span className={`min-w-0 truncate rounded-full border px-2 py-1 text-center text-sm font-bold ${badge(entry.status)}`} title={entry.status_label}>{entry.status_label}</span>
+          <span aria-hidden="true" className="text-zinc-400 transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="space-y-4 border-t border-zinc-700 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0"><p className="text-xl font-black">{new Intl.NumberFormat("pl-PL", { style: "currency", currency: entry.currency }).format(Number(entry.amount))}</p><p className="mt-1 font-semibold">{entry.description}</p></div>
           <span className={`rounded-full border px-3 py-1 text-sm font-bold ${badge(entry.status)}`}>{entry.status_label}</span>
@@ -157,7 +164,8 @@ export default function PaymentTransactionsPanel({ onPaymentUpdated }: { onPayme
             {(entry.refunds || []).some((refund) => refund.status === "requested" || refund.status === "failed") && <button type="button" className={button} disabled={!!checking} onClick={() => void refundAction(entry, "refund")}>Ponów zlecenie zwrotu</button>}
           </>}
         </div>
-      </article>)}</div>}
+        </div>
+      </details>)}</div>}
       <nav aria-label="Strony wszystkich transakcji" className="flex flex-wrap items-center justify-between gap-3">
         <button type="button" className={button} disabled={refreshing || data.page <= 1} onClick={() => setPage(data.page - 1)}>Poprzednie transakcje</button>
         <span>Strona {data.page} z {pages}</span>
