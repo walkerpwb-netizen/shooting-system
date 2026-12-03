@@ -3587,61 +3587,14 @@ export default function AdminClient({
               </p>
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-x-auto">
-              <div className="grid min-w-[1440px] grid-cols-[1.4fr_0.7fr_1fr_1fr_0.9fr_1fr_0.9fr_1.1fr_1.1fr] gap-4 px-5 py-4 text-sm font-bold text-gray-400 border-b border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => sortUsers("name")}
-                  className="text-left hover:text-white transition"
-                >
-                  Użytkownik {getSortMark("name")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => sortUsers("status")}
-                  className="text-left hover:text-white transition"
-                >
-                  Status {getSortMark("status")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => sortUsers("role")}
-                  className="text-left hover:text-white transition"
-                >
-                  Rola {getSortMark("role")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => sortUsers("club")}
-                  className="text-left hover:text-white transition"
-                >
-                  Klub {getSortMark("club")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => sortUsers("account")}
-                  className="text-left hover:text-white transition"
-                >
-                  Konto {getSortMark("account")}
-                </button>
-
-                <p>Premium</p>
-
-                <button
-                  type="button"
-                  onClick={() => sortUsers("phone")}
-                  className="text-left hover:text-white transition"
-                >
-                  Telefon {getSortMark("phone")}
-                </button>
-
-                <p>Prośba</p>
-
-                <p>Akcje</p>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-zinc-800 px-5 py-4 text-sm font-bold text-gray-400">
+                <span>Sortuj:</span>
+                {([ ["name", "Użytkownik"], ["status", "Status"], ["role", "Rola"], ["club", "Klub"], ["account", "Konto"], ["phone", "Telefon"] ] as const).map(([key, label]) => (
+                  <button key={key} type="button" onClick={() => sortUsers(key)} className="text-left transition hover:text-white">
+                    {label} {getSortMark(key)}
+                  </button>
+                ))}
               </div>
 
             {filteredUsers.length === 0 ? (
@@ -3649,14 +3602,19 @@ export default function AdminClient({
                 Brak użytkowników pasujących do wybranych filtrów.
               </p>
             ) : filteredUsers.map((user) => (
-              <div
-                key={user.id}
-                className={`grid min-w-[1440px] grid-cols-[1.4fr_0.7fr_1fr_1fr_0.9fr_1fr_0.9fr_1.1fr_1.1fr] gap-4 px-5 py-4 items-center border-b border-zinc-800 last:border-b-0 ${
-                  user.requested_role
-                    ? "bg-yellow-950/20"
-                    : ""
-                }`}
-              >
+              <details key={user.id} className={`group border-b border-zinc-800 last:border-b-0 ${user.requested_role ? "bg-yellow-950/20" : ""}`}>
+                <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-green-400 [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0 truncate font-bold text-white" title={getUserName(user)}>{getUserName(user)}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-gray-400" title={user.email}>{user.email}</span>
+                  <span className={`shrink-0 text-sm font-bold ${user.status === "online" ? "text-green-400" : "text-gray-500"}`}>{user.status === "online" ? "online" : "offline"}</span>
+                  {user.requested_role && <span className="shrink-0 text-sm font-semibold text-yellow-200">Prośba</span>}
+                  <span aria-hidden="true" className="shrink-0 text-gray-400 transition-transform group-open:rotate-180">▾</span>
+                </summary>
+                <div className="overflow-x-auto border-t border-zinc-800">
+                  <div className="grid min-w-[1440px] grid-cols-[1.4fr_0.7fr_1fr_1fr_0.9fr_1fr_0.9fr_1.1fr_1.1fr] gap-4 px-5 pt-4 text-sm font-bold text-gray-400">
+                    {["Użytkownik", "Status", "Rola", "Klub", "Konto", "Premium", "Telefon", "Prośba", "Akcje"].map((label) => <p key={label}>{label}</p>)}
+                  </div>
+                  <div className="grid min-w-[1440px] grid-cols-[1.4fr_0.7fr_1fr_1fr_0.9fr_1fr_0.9fr_1.1fr_1.1fr] items-center gap-4 px-5 py-4">
                 <div>
                   <Link
                     href={`/profile/user-${user.id}`}
@@ -3866,6 +3824,8 @@ export default function AdminClient({
                   </button>
                 </div>
               </div>
+                </div>
+              </details>
             ))}
             </div>
           </section>
