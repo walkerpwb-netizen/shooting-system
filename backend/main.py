@@ -2569,10 +2569,11 @@ def build_test_results_template_pdf(
                 draw.rectangle((margin, table_y, page_width - margin, table_y + 120), outline="#D1D5DB", width=2)
                 draw_center(draw, table_y + 42, "Brak sklasyfikowanych zawodników w tej konkurencji", font(24), "#6B7280")
 
-            draw.line((margin, 1580, margin + 420, 1580), fill="#111827", width=2)
-            draw.text((margin, 1595), "Podpis Sędziego Głównego", font=font(18), fill="#374151")
-            draw.line((page_width - margin - 420, 1580, page_width - margin, 1580), fill="#111827", width=2)
-            draw.text((page_width - margin - 420, 1595), "Podpis Organizatora", font=font(18), fill="#374151")
+            if not pzss_license_only:
+                draw.line((margin, 1580, margin + 420, 1580), fill="#111827", width=2)
+                draw.text((margin, 1595), "Podpis Sędziego Głównego", font=font(18), fill="#374151")
+                draw.line((page_width - margin - 420, 1580, page_width - margin, 1580), fill="#111827", width=2)
+                draw.text((page_width - margin - 420, 1595), "Podpis Organizatora", font=font(18), fill="#374151")
             pages.append(page)
 
     for page_index, page in enumerate(pages, start=1):
