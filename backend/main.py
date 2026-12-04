@@ -2472,9 +2472,17 @@ def build_test_results_template_pdf(
     signature_y = 970
     for label, value in signature_rows:
         draw.text((margin, signature_y), label, font=font(22, True), fill="#111827")
-        draw.line((margin + 360, signature_y + 35, page_width - margin, signature_y + 35), fill="#111827", width=2)
+        line_start = margin + 360
+        line_end = page_width - margin
+        line_y = signature_y + 35
+        draw.line((line_start, line_y, line_end, line_y), fill="#111827", width=2)
         if value:
-            draw_center(draw, signature_y + 43, value, font(20), "#374151")
+            font_size = 28
+            name_font = font(font_size, True)
+            while draw.textlength(value, font=name_font) > line_end - line_start - 16 and font_size > 1:
+                font_size -= 1
+                name_font = font(font_size, True)
+            draw.text(((line_start + line_end) / 2, line_y - 7), value, font=name_font, fill="#111827", anchor="mb")
         signature_y += 145
     pages.append(certificate)
 
