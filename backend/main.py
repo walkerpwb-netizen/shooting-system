@@ -2440,26 +2440,17 @@ def build_test_results_template_pdf(
         table_width,
         14,
     )
-    body_y = draw_wrapped(
-        draw,
-        margin,
-        body_y + 35,
-        (
-            "Zawody ujęte w niniejszym komunikacie rozliczane są zgodnie z zasadami "
-            "przyjętymi dla konkurencji w systemie. Dla konkurencji dynamicznych "
-            "najwyższy Hit Factor otrzymuje 100 punktów, a pozostałe wyniki są liczone "
-            "procentowo od najlepszego rezultatu."
-        ),
-        font(25),
-        table_width,
-        14,
-    )
-    if pzss_license_only:
-        body_y = draw_wrapped(
+    if not pzss_license_only:
+        draw_wrapped(
             draw,
             margin,
             body_y + 35,
-            "W komunikacie dla PZSS pominięto zawodników bez podanego numeru licencji.",
+            (
+                "Zawody ujęte w niniejszym komunikacie rozliczane są zgodnie z zasadami "
+                "przyjętymi dla konkurencji w systemie. Dla konkurencji dynamicznych "
+                "najwyższy Hit Factor otrzymuje 100 punktów, a pozostałe wyniki są liczone "
+                "procentowo od najlepszego rezultatu."
+            ),
             font(25),
             table_width,
             14,
