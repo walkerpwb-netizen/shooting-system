@@ -2426,21 +2426,33 @@ def build_test_results_template_pdf(
     draw = draw_header(certificate, "Lista certyfikacyjna wyników")
     draw_center(draw, 315, "LIST CERTYFIKACYJNY WYNIKÓW", font(40, True))
     body_y = 430
-    body_y = draw_wrapped(
-        draw,
-        margin,
-        body_y,
-        (
-            f"Niniejszym zaświadcza się, że wyniki zawodów {safe(competition.name)} "
-            f"przeprowadzonych w miejscu {safe(competition.location)} w dniu "
-            f"{competition_date_label()} zostały sporządzone na podstawie kart startowych "
-            "i protokołów sędziowskich."
-        ),
-        font(25),
-        table_width,
-        14,
-    )
-    if not pzss_license_only:
+    if pzss_license_only:
+        certificate_text = (
+            f"Niniejszym zaświadcza się, że zawody {safe(competition.name)}, "
+            f"przeprowadzone w miejscu {safe(competition.location)} w dniu "
+            f"{competition_date_label()}, odbyły się zgodnie z obowiązującymi zasadami "
+            "PZSS i regulaminem zawodów, a wyniki zarejestrowane za pomocą "
+            "Systemu Strzeleckiego są prawdziwe i poprawne."
+        )
+        certificate_font = font(25)
+        for line in wrap_text(draw, certificate_text, certificate_font, table_width):
+            draw_center(draw, body_y, line, certificate_font)
+            body_y += certificate_font.size + 14
+    else:
+        body_y = draw_wrapped(
+            draw,
+            margin,
+            body_y,
+            (
+                f"Niniejszym zaświadcza się, że wyniki zawodów {safe(competition.name)} "
+                f"przeprowadzonych w miejscu {safe(competition.location)} w dniu "
+                f"{competition_date_label()} zostały sporządzone na podstawie kart startowych "
+                "i protokołów sędziowskich."
+            ),
+            font(25),
+            table_width,
+            14,
+        )
         draw_wrapped(
             draw,
             margin,
