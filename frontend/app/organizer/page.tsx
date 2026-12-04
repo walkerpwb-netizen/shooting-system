@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import SocialMediaIcons from "@/components/SocialMediaIcons";
 import { apiUrl } from "@/lib/api";
+import PzssOfficialsDialog, { type PzssOfficials } from "@/components/PzssOfficialsDialog";
 import { getShootingRanges, type ShootingRange } from "@/lib/shooting-ranges";
 import { authFetch, getAuthSnapshot, isOrganizer, subscribeToAuthChange } from "@/lib/auth";
 import {
@@ -654,6 +655,7 @@ function OrganizerContent() {
   const [loading, setLoading] = useState(false);
   const [resultsPdfDownloadingId, setResultsPdfDownloadingId] = useState<number | null>(null);
   const [resultsExcelDownloadingId, setResultsExcelDownloadingId] = useState<number | null>(null);
+  const [pzssDialogCompetition, setPzssDialogCompetition] = useState<Competition | null>(null);
   const [pzssPdfDownloadingId, setPzssPdfDownloadingId] = useState<number | null>(null);
   const [copyDialogCompetition, setCopyDialogCompetition] = useState<Competition | null>(null);
   const [copyingCompetitionId, setCopyingCompetitionId] = useState<number | null>(null);
@@ -1098,12 +1100,16 @@ function OrganizerContent() {
     }
   }
 
-  async function handleDownloadPzssCommuniquesPdf(competition: Competition) {
+  async function handleDownloadPzssCommuniquesPdf(competition: Competition, officials: PzssOfficials) {
     try {
       setMessage("");
       setPzssPdfDownloadingId(competition.id);
 
-      const response = await authFetch(apiUrl(`/organizer/competitions/${competition.id}/pzss-communiques.pdf`));
+      const response = await authFetch(apiUrl(`/organizer/competitions/${competition.id}/pzss-communiques.pdf`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(officials),
+      });
 
       if (!response.ok) {
         const data = await response.json().catch(() => null);
@@ -1127,6 +1133,7 @@ function OrganizerContent() {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(fileUrl);
+      setPzssDialogCompetition(null);
       setMessage("Komunikaty dla PZSS wygenerowane ✅");
     } catch (error) {
       console.error(error);
@@ -3888,7 +3895,7 @@ function OrganizerContent() {
 
                           <button
                             type="button"
-                            onClick={() => handleDownloadPzssCommuniquesPdf(competition)}
+                            onClick={() => { setMessage(""); setPzssDialogCompetition(competition); }}
                             disabled={pzssPdfDownloadingId === competition.id}
                             className="ui-button bg-sky-700 hover:bg-sky-600 disabled:bg-gray-500 disabled:cursor-not-allowed text-white px-4 py-2 rounded-xl font-semibold"
                           >
@@ -3925,6 +3932,8 @@ function OrganizerContent() {
         )}
 
       </div>
+
+      {pzssDialogCompetition && <PzssOfficialsDialog competitionName={pzssDialogCompetition.name} error={message} busy={pzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => handleDownloadPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}
 
       {cancelDialogCompetition && (
         <div

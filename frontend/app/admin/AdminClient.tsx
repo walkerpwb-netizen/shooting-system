@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { apiUrl } from "@/lib/api";
+import PzssOfficialsDialog, { type PzssOfficials } from "@/components/PzssOfficialsDialog";
 import { getAccessToken, isAdmin } from "@/lib/auth";
 import { notifyShootingRangeSubmissionsChange } from "@/lib/shootingRangeNotifications";
 import { normalizeWebsiteUrl, openMapOnMac } from "@/lib/directoryLinks";
@@ -610,6 +611,7 @@ export default function AdminClient({
   const [testPdfDownloading, setTestPdfDownloading] = useState(false);
   const [competitionResultsPdfDownloadingId, setCompetitionResultsPdfDownloadingId] = useState<number | null>(null);
   const [competitionResultsExcelDownloadingId, setCompetitionResultsExcelDownloadingId] = useState<number | null>(null);
+  const [pzssDialogCompetition, setPzssDialogCompetition] = useState<AdminCompetition | null>(null);
   const [competitionPzssPdfDownloadingId, setCompetitionPzssPdfDownloadingId] = useState<number | null>(null);
   const [competitionCopyingId, setCompetitionCopyingId] = useState<number | null>(null);
   const [expandedCompetitionId, setExpandedCompetitionId] = useState<number | null>(null);
@@ -1466,7 +1468,7 @@ export default function AdminClient({
     }
   }
 
-  async function downloadCompetitionPzssCommuniquesPdf(competition: AdminCompetition) {
+  async function downloadCompetitionPzssCommuniquesPdf(competition: AdminCompetition, officials: PzssOfficials) {
     const token = getAccessToken();
 
     try {
@@ -1476,7 +1478,10 @@ export default function AdminClient({
       const response = await fetch(
         apiUrl(`/admin/competitions/${competition.id}/pzss-communiques.pdf`),
         {
+          method: "POST",
+          body: JSON.stringify(officials),
           headers: {
+            "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
         }
@@ -1497,6 +1502,7 @@ export default function AdminClient({
       link.click();
       link.remove();
       window.URL.revokeObjectURL(fileUrl);
+      setPzssDialogCompetition(null);
       setMessage("Komunikaty dla PZSS wygenerowane ✅");
     } catch (error) {
       console.error(error);
@@ -3370,6 +3376,7 @@ export default function AdminClient({
 
   return (
     <main className="min-h-screen px-6 py-6">
+      {pzssDialogCompetition && <PzssOfficialsDialog competitionName={pzssDialogCompetition.name} error={message} busy={competitionPzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => downloadCompetitionPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}
       <div className="w-full">
         {message && (
           <p className="bg-zinc-900 border border-zinc-800 text-white rounded-xl p-4 mb-6">
@@ -4158,7 +4165,7 @@ export default function AdminClient({
 
                             <button
                               type="button"
-                              onClick={() => downloadCompetitionPzssCommuniquesPdf(competition)}
+                              onClick={() => { setMessage(""); setPzssDialogCompetition(competition); }}
                               disabled={competitionPzssPdfDownloadingId === competition.id}
                               className="bg-sky-700 hover:bg-sky-600 disabled:bg-gray-600 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-semibold transition"
                             >

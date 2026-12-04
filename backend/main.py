@@ -270,6 +270,17 @@ app.add_middleware(
 )
 
 
+class PzssCommuniqueOfficials(BaseModel):
+    technical_delegate: str = Field(min_length=1, max_length=80)
+    rts_chair: str = Field(min_length=1, max_length=80)
+
+    def cleaned_names(self):
+        names = (self.technical_delegate.strip(), self.rts_chair.strip())
+        if not all(names) or any("\n" in name or "\r" in name for name in names):
+            raise HTTPException(status_code=422, detail="Uzupełnij imiona i nazwiska obu osób funkcyjnych")
+        return names
+
+
 class RegisterData(BaseModel):
     email: str
     password: str
@@ -2073,6 +2084,8 @@ def build_test_results_template_pdf(
     *,
     pzss_license_only: bool = False,
     test_mode: bool = True,
+    technical_delegate: str = "",
+    rts_chair: str = "",
 ) -> bytes:
     page_width = 1240
     page_height = 1754
@@ -2452,9 +2465,9 @@ def build_test_results_template_pdf(
             14,
         )
     signature_rows = [
-        ("Delegat techniczny PZSS", ""),
+        ("Delegat techniczny PZSS", technical_delegate),
         ("Sędzia Główny Zawodów", competition_head_judge_name(competition, db)),
-        ("Przewodniczący Komisji RTS", ""),
+        ("Przewodniczący Komisji RTS", rts_chair),
     ]
     signature_y = 970
     for label, value in signature_rows:
@@ -2576,12 +2589,14 @@ def build_test_results_template_pdf(
     return output.getvalue()
 
 
-def build_pzss_communiques_pdf(competition: Competition, db) -> bytes:
+def build_pzss_communiques_pdf(competition: Competition, db, technical_delegate: str, rts_chair: str) -> bytes:
     return build_test_results_template_pdf(
         competition,
         db,
         pzss_license_only=True,
         test_mode=False,
+        technical_delegate=technical_delegate,
+        rts_chair=rts_chair,
     )
 
 
@@ -11869,15 +11884,16 @@ def download_admin_competition_results_pdf(
     )
 
 
-@app.get("/admin/competitions/{competition_id}/pzss-communiques.pdf")
+@app.post("/admin/competitions/{competition_id}/pzss-communiques.pdf")
 def download_admin_pzss_communiques_pdf(
     competition_id: int,
+    officials: PzssCommuniqueOfficials,
     admin: User = Depends(get_current_admin),
     db=Depends(get_db),
 ):
     auto_complete_started_competitions(db)
     competition = get_admin_completed_competition_or_404(competition_id, db)
-    pdf_bytes = build_pzss_communiques_pdf(competition, db)
+    pdf_bytes = build_pzss_communiques_pdf(competition, db, *officials.cleaned_names())
     filename = f"komunikaty-dla-pzss-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
 
     return Response(
@@ -13487,9 +13503,10 @@ def download_organizer_competition_results_excel(
     )
 
 
-@app.get("/organizer/competitions/{competition_id}/pzss-communiques.pdf")
+@app.post("/organizer/competitions/{competition_id}/pzss-communiques.pdf")
 def download_organizer_pzss_communiques_pdf(
     competition_id: int,
+    officials: PzssCommuniqueOfficials,
     user: User = Depends(get_current_organizer),
     db=Depends(get_db),
 ):
@@ -13506,7 +13523,7 @@ def download_organizer_pzss_communiques_pdf(
             detail="Komunikaty dla PZSS można wygenerować po zakończeniu zawodów"
         )
 
-    pdf_bytes = build_pzss_communiques_pdf(competition, db)
+    pdf_bytes = build_pzss_communiques_pdf(competition, db, *officials.cleaned_names())
     filename = f"komunikaty-dla-pzss-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
 
     return Response(
