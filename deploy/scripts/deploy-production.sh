@@ -268,6 +268,14 @@ reload_nginx() {
 
   run systemctl is-active nginx
 
+  log "Installing automatic maintenance expiry (preserving the deadline)"
+  if sync_file_with_backup "$REPO_DIR/deploy/systemd/shooting-maintenance-expiry.service" /etc/systemd/system/shooting-maintenance-expiry.service "deploy"; then
+    run sudo systemctl daemon-reload
+  fi
+  run sudo systemctl enable shooting-maintenance-expiry.service
+  run sudo systemctl restart shooting-maintenance-expiry.service
+  run systemctl is-active shooting-maintenance-expiry.service
+
   log "Installing daily robot reports (no public endpoint)"
   run sudo install -d -m 750 -o ubuntu -g adm /var/lib/shooting-system/bot-reports
   local bot_units_changed=0

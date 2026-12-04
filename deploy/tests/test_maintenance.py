@@ -23,7 +23,16 @@ maintenance = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(maintenance)
 
 
+def flags(body):
+    status = json.loads(body)
+    return {key: status[key] for key in ("enabled", "restricted")}
+
+
 class ControlTests(unittest.TestCase):
+    def invoke(self, *arguments):
+        with patch("sys.argv", ["maintenance", *arguments]), patch("os.geteuid", return_value=0), patch.object(maintenance, "run"):
+            return maintenance.main()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -45,7 +54,7 @@ class ControlTests(unittest.TestCase):
         self.assertNotIn("forwarded", config)
 
     def test_install_preserves_existing_mode(self):
-        state = {"enabled": True, "allowed_ips": ["192.0.2.1"], "updated_at": "test"}
+        state = {"enabled": True, "allowed_ips": ["192.0.2.1"], "updated_at": "test", "expires_at": 2000000000}
         maintenance.atomic_write(self.path, maintenance.render_config(state))
         with patch("sys.argv", ["maintenance", "install"]), patch("os.geteuid", return_value=0):
             maintenance.main()
@@ -70,7 +79,7 @@ class ControlTests(unittest.TestCase):
             with patch("sys.argv", ["maintenance", *arguments]), patch("os.geteuid", return_value=0), patch.object(maintenance, "run"):
                 return maintenance.main()
 
-        invoke("on", "--allow", "192.0.2.1")
+        invoke("on", "--minutes", "60", "--allow", "192.0.2.1")
         self.assertTrue(maintenance.read_state()["enabled"])
         invoke("allow-add", "2001:db8::1")
         invoke("allow-remove", "192.0.2.1")
@@ -82,9 +91,72 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(maintenance.read_state()["allowed_ips"], ["2001:db8::1"])
 
     def test_ssh_address_is_resolved_before_sudo(self):
-        with patch("sys.argv", ["maintenance", "on", "--ssh"]), patch.dict("os.environ", {"SSH_CONNECTION": "2001:db8::5 12345 2001:db8::9 22"}), patch("os.geteuid", return_value=1000), patch("subprocess.call", return_value=0) as sudo:
+        with patch("sys.argv", ["maintenance", "on", "--minutes", "30", "--ssh"]), patch.dict("os.environ", {"SSH_CONNECTION": "2001:db8::5 12345 2001:db8::9 22"}), patch("os.geteuid", return_value=1000), patch("subprocess.call", return_value=0) as sudo:
             maintenance.main()
-        self.assertEqual(sudo.call_args.args[0][-3:], ["on", "--allow", "2001:db8::5"])
+        self.assertEqual(sudo.call_args.args[0][-5:], ["on", "--minutes", "30", "--allow", "2001:db8::5"])
+
+    def test_minutes_are_required_validated_and_cannot_change_state_on_error(self):
+        original = self.path.read_text()
+        for arguments in (("on", "--no-allow"), ("on", "--minutes", "0", "--no-allow"),
+                          ("on", "--minutes", "-5", "--no-allow"), ("on", "--minutes", "1.5", "--no-allow"),
+                          ("on", "--minutes", "99999999", "--no-allow"),
+                          ("on", "--minutes", "60", "--no-allow", "--allow", "192.0.2.1")):
+            with self.subTest(arguments=arguments), self.assertRaises(SystemExit):
+                self.invoke(*arguments)
+        self.assertEqual(self.path.read_text(), original)
+
+    def test_deadline_automatically_ends_work_without_browser(self):
+        with patch.object(maintenance.time, "time", return_value=1000):
+            self.invoke("on", "--minutes", "1", "--no-allow")
+        state = maintenance.read_state()
+        self.assertEqual(state["allowed_ips"], [])
+        self.assertEqual(state["expires_at"], 1060)
+        with patch.object(maintenance, "run") as commands:
+            self.assertFalse(maintenance.expire_due(now=1059))
+            commands.assert_not_called()
+            self.assertTrue(maintenance.expire_due(now=1060))
+            self.assertFalse(maintenance.expire_due(now=1061))
+        self.assertFalse(maintenance.read_state()["enabled"])
+        self.assertIsNone(maintenance.read_state()["expires_at"])
+
+    def test_old_deadline_cannot_end_new_work_or_override_manual_off(self):
+        with patch.object(maintenance.time, "time", return_value=1000):
+            self.invoke("on", "--minutes", "1", "--allow", "192.0.2.1")
+        with patch.object(maintenance.time, "time", return_value=1030):
+            self.invoke("on", "--minutes", "5", "--allow", "192.0.2.1")
+        self.invoke("allow-add", "192.0.2.2")
+        self.invoke("allow-remove", "192.0.2.1")
+        self.assertEqual(maintenance.read_state()["expires_at"], 1330)
+        self.assertFalse(maintenance.expire_due(now=1060))
+        self.invoke("off")
+        with patch.object(maintenance, "run") as commands:
+            self.assertFalse(maintenance.expire_due(now=1331))
+            commands.assert_not_called()
+
+    def test_install_migrates_legacy_active_state_to_one_hour(self):
+        maintenance.atomic_write(self.path, maintenance.render_config({"enabled": True, "allowed_ips": [], "updated_at": None}))
+        with patch.object(maintenance.time, "time", return_value=1000):
+            self.invoke("install")
+        self.assertEqual(maintenance.read_state()["expires_at"], 4600)
+        self.invoke("install")
+        self.assertEqual(maintenance.read_state()["expires_at"], 4600)
+
+    def test_cannot_enable_without_automatic_expiry_service(self):
+        original = self.path.read_text()
+        with patch("sys.argv", ["maintenance", "on", "--minutes", "60", "--no-allow"]), patch("os.geteuid", return_value=0), patch.object(maintenance, "run", side_effect=subprocess.CalledProcessError(3, "systemctl")):
+            with self.assertRaisesRegex(RuntimeError, "Usługa automatycznego"):
+                maintenance.main()
+        self.assertEqual(self.path.read_text(), original)
+
+    def test_overdue_state_after_reboot_expires_and_reload_failure_can_retry(self):
+        state = {"enabled": True, "allowed_ips": [], "updated_at": None, "expires_at": 1}
+        maintenance.atomic_write(self.path, maintenance.render_config(state))
+        with patch.object(maintenance, "run", side_effect=[subprocess.CalledProcessError(1, "nginx"), None, None]):
+            with self.assertRaises(RuntimeError):
+                maintenance.expire_due(now=1000)
+        self.assertTrue(maintenance.read_state()["enabled"])
+        with patch.object(maintenance, "run"):
+            self.assertTrue(maintenance.expire_due(now=1000))
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -161,18 +233,16 @@ class NginxTests(unittest.TestCase):
                 else:
                     self.fail("nginx did not become ready")
 
-                def configure(state):
-                    def run_control(command):
-                        if "-t" in command:
-                            subprocess.run([shutil.which("nginx"), "-p", temporary, "-c", str(config), "-t"], check=True, capture_output=True)
-                        else:
-                            process.send_signal(signal.SIGHUP)
+                def run_control(command):
+                    if "-t" in command:
+                        subprocess.run([shutil.which("nginx"), "-p", temporary, "-c", str(config), "-t"], check=True, capture_output=True)
+                    else:
+                        process.send_signal(signal.SIGHUP)
 
-                    with patch.object(maintenance, "CONFIG_PATH", directory / "state.conf"), patch.object(maintenance, "run", side_effect=run_control):
-                        maintenance.update_state(state)
+                def wait_for_state(state):
                     applied_since = None
                     for attempt in range(100):
-                        current = json.loads(request("/maintenance/status")[2])
+                        current = flags(request("/maintenance/status")[2])
                         expected = int(state["enabled"] and "127.0.0.2" not in state["allowed_ips"])
                         if current == {"enabled": int(state["enabled"]), "restricted": expected}:
                             if applied_since is None:
@@ -186,8 +256,21 @@ class NginxTests(unittest.TestCase):
                     else:
                         self.fail("nginx did not apply maintenance state")
 
+                def configure(state):
+                    with patch.object(maintenance, "CONFIG_PATH", directory / "state.conf"), patch.object(maintenance, "run", side_effect=run_control):
+                        maintenance.update_state(state)
+                    wait_for_state(state)
+
+                def expire(now):
+                    with patch.object(maintenance, "STATE_DIR", directory), patch.object(maintenance, "CONFIG_PATH", directory / "state.conf"), patch.object(maintenance, "run", side_effect=run_control):
+                        expired = maintenance.expire_due(now=now)
+                        state = maintenance.read_state()
+                    wait_for_state(state)
+                    return expired
+
                 request.log_path = directory / "bots.log"
                 request.configure = configure
+                request.expire = expire
                 yield request
             finally:
                 process.terminate()
@@ -244,7 +327,7 @@ class NginxTests(unittest.TestCase):
                         code, _, body = request(path, source=source)
                         self.assertEqual(code, 200)
                         self.assertTrue(json.loads(body)["upstream"])
-                self.assertEqual(json.loads(request("/maintenance/status", source=source)[2]), {"enabled": 1, "restricted": 0})
+                self.assertEqual(flags(request("/maintenance/status", source=source)[2]), {"enabled": 1, "restricted": 0})
             self.assertEqual(request("/")[0], 503)
 
     def test_forwarded_headers_do_not_bypass_ip_restriction(self):
@@ -267,7 +350,9 @@ class NginxTests(unittest.TestCase):
         with self.site(allowed_ips=["192.0.2.1"]) as request:
             code, headers, body = request("/maintenance/status?fresh=1")
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(body), {"enabled": 1, "restricted": 1})
+            self.assertEqual(flags(body), {"enabled": 1, "restricted": 1})
+            self.assertIsInstance(json.loads(body)["server_time"], (int, float))
+            self.assertEqual(json.loads(body)["expires_at"], 0)
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertNotIn(b"192.0.2.1", body)
             self.assertEqual(request("/maintenance/recovery.js")[0], 200)
@@ -281,7 +366,29 @@ class NginxTests(unittest.TestCase):
         with self.site(enabled=False) as request:
             for path in ("/", "/api/health", "/admin/codex-command"):
                 self.assertEqual(request(path)[0], 200)
-            self.assertEqual(json.loads(request("/maintenance/status")[2]), {"enabled": 0, "restricted": 0})
+            self.assertEqual(flags(request("/maintenance/status")[2]), {"enabled": 0, "restricted": 0})
+
+    def test_public_countdown_uses_shared_deadline_and_current_server_time(self):
+        with self.site() as request:
+            deadline = int(time.time()) + 3600
+            request.configure({"enabled": True, "allowed_ips": ["127.0.0.3"], "expires_at": deadline})
+            for source in ("127.0.0.2", "127.0.0.3"):
+                status = json.loads(request("/maintenance/status", source=source)[2])
+                self.assertEqual(status["expires_at"], deadline)
+                self.assertAlmostEqual(status["server_time"], time.time(), delta=2)
+            request.configure({"enabled": False, "allowed_ips": [], "expires_at": None})
+            self.assertEqual(json.loads(request("/maintenance/status")[2])["expires_at"], 0)
+
+    def test_expiry_restores_public_api_through_real_nginx(self):
+        with self.site() as request:
+            deadline = int(time.time()) + 60
+            request.configure({"enabled": True, "allowed_ips": [], "expires_at": deadline})
+            self.assertEqual(request("/api/health")[0], 503)
+            self.assertFalse(request.expire(deadline - 1))
+            self.assertEqual(request("/api/health")[0], 503)
+            self.assertTrue(request.expire(deadline))
+            self.assertEqual(request("/api/health")[0], 200)
+            self.assertEqual(request("/")[0], 200)
 
     def test_news_images_are_allowed_without_relaxing_script_policy(self):
         with self.site(enabled=False) as request:

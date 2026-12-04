@@ -22,6 +22,8 @@ It performs the same operational steps every time:
 
 The nginx step installs `maintenance` and the standalone maintenance page. The
 current maintenance state and allowed IPs survive every deploy and server restart.
+The deadline survives too; the deploy enables and restarts
+`shooting-maintenance-expiry.service` without extending the countdown.
 Health checks use local TLS requests through nginx so that an intentional public
 maintenance page does not fail deployment. See [maintenance commands](maintenance.md).
 

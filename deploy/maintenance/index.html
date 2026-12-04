@@ -16,6 +16,10 @@
     h1 { margin: 0 0 20px; font-size: clamp(28px, 6vw, 36px); line-height: 1.2; }
     p { margin: 12px 0; line-height: 1.7; color: #cde9df; }
     .note { margin-top: 28px; font-size: 14px; color: #97c7b3; }
+    .countdown { margin: 28px 0 8px; padding: 22px 12px; border: 1px solid #28715a; border-radius: 16px; background: #031c18; }
+    .countdown-label { margin: 0; font-size: 14px; color: #a7f3d0; }
+    #countdown { display: block; margin-top: 8px; font-size: clamp(44px, 12vw, 64px); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+    #end-time { margin: 12px 0 0; font-size: 14px; color: #97c7b3; }
     button { margin-top: 20px; border: 1px solid #86efac; border-radius: 12px; background: #bbf7d0; color: #052e16; padding: 13px 22px; font: inherit; font-weight: 700; cursor: pointer; }
     button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
   </style>
@@ -26,7 +30,12 @@
     <div class="brand">System Strzelecki</div>
     <div class="symbol" aria-hidden="true">⚒</div>
     <h1>Trwają prace serwisowe</h1>
-    <p>Wprowadzamy zmiany w Systemie Strzeleckim.<br>Zapraszamy ponownie później.</p>
+    <p>Wprowadzamy zmiany w Systemie Strzeleckim.<br>Serwis będzie dostępny po zakończeniu odliczania.</p>
+    <div class="countdown" id="countdown-panel" hidden>
+      <p class="countdown-label" id="countdown-label">Do przywrócenia dostępu pozostało</p>
+      <span id="countdown" role="timer" aria-labelledby="countdown-label" aria-live="off">--:--</span>
+      <p id="end-time"></p>
+    </div>
     <p>Dziękujemy za cierpliwość.</p>
     <button type="button" id="retry">Sprawdź ponownie</button>
     <p class="note" id="status" role="status">Aplikacja wróci automatycznie, gdy zakończymy prace.</p>

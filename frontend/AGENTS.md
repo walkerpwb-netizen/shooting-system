@@ -24,13 +24,17 @@ If GitHub Actions fails, inspect the failed job, fix the cause, push a follow-up
 
 # Production maintenance mode
 
-The server provides `maintenance on --allow IP`, `maintenance on --ssh`,
+The server provides `maintenance on --minutes MINUTES --allow IP`,
+`maintenance on --minutes MINUTES --ssh`, `maintenance on --minutes MINUTES --no-allow`,
 `maintenance status`, `maintenance allow-add IP`, `maintenance allow-remove IP`,
 and `maintenance off`. See `../deploy/docs/maintenance.md` for operations.
-Runtime state lives outside git and survives deploys. Never disable maintenance
-automatically after a change or deployment; wait for the user's instruction.
+Runtime state and its deadline live outside git and survive deploys. Every new
+activation requires a duration in minutes. Maintenance ends automatically at that
+deadline, or earlier on the user's explicit `maintenance off` instruction. Never
+end, shorten, or reset maintenance as a side effect of a change or deployment.
 When enabling it from this chat, use the user's confirmed public browser IP;
 do not infer it from the server's outbound IP or an agent's SSH connection.
+If the user explicitly requests no allowed IP, use `--no-allow`.
 
 For every task that requires changes on the production server:
 
@@ -39,7 +43,8 @@ For every task that requires changes on the production server:
   If maintenance is already enabled, verify its status and keep it enabled.
 - Use the user's confirmed public browser IP, reusing an address already confirmed
   in the conversation. Ask for an IP only when no confirmed address is available.
-- After completing the work and deployment checks, leave maintenance enabled.
-- In the final response, explicitly tell the user that maintenance remains enabled
-  and remind them to disable it after finishing their tests (`maintenance off`).
-  Disable maintenance only when the user explicitly asks to do so.
+- After completing the work and deployment checks, preserve the active maintenance
+  deadline; let it expire normally or let the user end it earlier.
+- In the final response, report whether maintenance remains enabled and, if so,
+  give its automatic deadline and remind the user about earlier manual shutdown
+  (`maintenance off`). Do not silently extend the deadline to keep it enabled.

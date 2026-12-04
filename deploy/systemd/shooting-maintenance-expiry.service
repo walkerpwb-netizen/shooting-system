@@ -1,0 +1,15 @@
+[Unit]
+Description=End System Strzelecki maintenance when its deadline is reached
+After=nginx.service
+Wants=nginx.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/maintenance watch
+Restart=always
+RestartSec=2
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target
