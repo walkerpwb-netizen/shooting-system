@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from database import Base
 from models import PzssCatalogClub, User, Competition
 from pzss_catalog_import import parse_club_workbook
+from catalog_reconciliation import exact_reconciliation, unresolved_groups, resolve_group
 
 bootstrap = create_engine("sqlite://")
 Base.metadata.create_all(bootstrap)
@@ -131,6 +132,59 @@ class CatalogTests(unittest.TestCase):
         form = main.PzssClubRegisterData(catalog_club_id=no_license.id, license_number="", short_name=no_license.short_name, full_name=no_license.full_name, email=no_license.email, phone_number="123456789", password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
         with patch("main.validate_registration_form_integrity"), self.assertRaises(HTTPException):
             main.register_pzss_club(form, db=self.db)
+
+    def test_reconciliation_only_links_unique_exact_names_and_leaves_ambiguous_for_review(self):
+        data = workbook([["Ten sam", "LK-1/2027", "Region", "WZSS", "", "a@example.test"], ["Klub A", None, "Adres A"], ["Ten sam", "LK-2/2027", "Region", "WZSS", "", "b@example.test"], ["Klub B", None, "Adres B"], ["Unikalny", "LK-3/2027", "Region", "WZSS", "", "c@example.test"], ["Klub C", None, "Adres C"]])
+        self.upload(data, True)
+        users = [User(email="one@example.test", club="UNIKALNY", no_club=0), User(email="two@example.test", club="Ten sam", no_club=0), User(email="three@example.test", club="literówka", no_club=0)]
+        self.db.add_all(users)
+        self.db.commit()
+        report = exact_reconciliation(self.db, apply=True)
+        self.db.commit()
+        self.assertEqual(report["users"], 1)
+        self.assertEqual(users[0].club, "Unikalny")
+        self.assertIsNotNone(users[0].catalog_club_id)
+        self.assertIsNone(users[1].catalog_club_id)
+        self.assertEqual(sum(g["count"] for g in unresolved_groups(self.db)), 2)
+        target = self.db.query(PzssCatalogClub).filter_by(full_name="Klub B").one()
+        self.assertEqual(resolve_group(self.db, source_name="ten SAM", catalog_club_id=target.id), 1)
+        self.assertEqual(users[1].catalog_club_id, target.id)
+        self.assertIsNone(users[2].catalog_club_id)
+
+    def test_club_account_requires_approved_status_matching_email_and_license(self):
+        self.upload(self.contents(), True)
+        existing = User(email="klub@example.test", account_type="pzss_club", pzss_club_short_name="7,62 Trzcianka", pzss_club_license_number="LK-1347/2027", pzss_club_status="approved")
+        self.db.add(existing)
+        self.db.commit()
+        self.assertEqual(exact_reconciliation(self.db, apply=False)["club_accounts"], 1)
+        existing.email = "wrong@example.test"
+        self.db.flush()
+        self.assertEqual(exact_reconciliation(self.db, apply=False)["club_accounts"], 0)
+        self.assertIsNone(existing.catalog_club_id)
+
+    def test_review_only_changes_explicitly_selected_accounts(self):
+        self.upload(self.contents(), True)
+        people = [User(email="a@example.test", club="Błędna nazwa", no_club=0), User(email="b@example.test", club="Błędna nazwa", no_club=0)]
+        self.db.add_all(people)
+        self.db.commit()
+        club = self.db.query(PzssCatalogClub).one()
+        with self.assertRaises(ValueError):
+            resolve_group(self.db, source_name="Błędna nazwa", catalog_club_id=club.id, expected_count=2, user_ids=[people[0].id])
+        self.assertEqual(resolve_group(self.db, source_name="Błędna nazwa", catalog_club_id=club.id, expected_count=1, user_ids=[people[0].id]), 1)
+        self.assertEqual(people[0].catalog_club_id, club.id)
+        self.assertIsNone(people[1].catalog_club_id)
+
+    def test_reconciliation_preserves_existing_membership(self):
+        self.upload(self.contents(), True)
+        member = User(email="member@example.test", club="7,62 Trzcianka", no_club=0, verified_club_id=42, club_membership_status="confirmed")
+        self.db.add(member)
+        self.db.commit()
+        self.assertEqual(exact_reconciliation(self.db, apply=True)["users"], 0)
+        club = self.db.query(PzssCatalogClub).one()
+        with self.assertRaises(ValueError):
+            resolve_group(self.db, source_name=member.club, catalog_club_id=club.id)
+        self.assertEqual(member.club_membership_status, "confirmed")
+        self.assertIsNone(member.catalog_club_id)
 
     def test_same_license_base_twice_is_rejected(self):
         contents = workbook([["Klub 1", "LK-1/2026"], ["Pełna 1"], ["Klub 2", "LK-1/2027"], ["Pełna 2"]])

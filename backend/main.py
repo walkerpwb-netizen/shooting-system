@@ -15,6 +15,7 @@ from event_logos import materialize_event_logo
 from result_store import save_discipline_result
 from results_excel import build_results_workbook
 from pzss_catalog_import import parse_club_workbook
+from catalog_reconciliation import unresolved_groups, unresolved_club_accounts, resolve_group
 from config import settings
 from premium_payments import build_premium_router, seller_details
 from payment_reports import build_payments_router
@@ -11261,6 +11262,29 @@ async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(F
         set_setting_value(CATALOG_UPDATED_KEY, utc_now_iso(), db)
         db.commit()
     return result
+
+
+class CatalogResolutionData(BaseModel):
+    source_name: str
+    catalog_club_id: int
+    expected_count: int = Field(ge=1)
+    user_ids: list[int] = Field(min_length=1)
+
+
+@app.get("/admin/pzss-catalog/unresolved")
+def admin_unresolved_catalog_names(admin: User = Depends(get_current_admin), db=Depends(get_db)):
+    return {"groups": unresolved_groups(db), "club_accounts": unresolved_club_accounts(db)}
+
+
+@app.post("/admin/pzss-catalog/resolve")
+def admin_resolve_catalog_name(data: CatalogResolutionData, admin: User = Depends(get_current_admin), db=Depends(get_db)):
+    try:
+        count = resolve_group(db, source_name=data.source_name, catalog_club_id=data.catalog_club_id, expected_count=data.expected_count, user_ids=data.user_ids)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"updated": count}
 
 
 @app.get("/pzss-clubs/verified")

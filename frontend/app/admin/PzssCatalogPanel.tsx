@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiUrl } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
+import PzssCatalogReview from "./PzssCatalogReview";
 
 type Club = { id: number; short_name: string; full_name: string; license_number: string; voivodeship: string; address: string; wzss: string; phone: string; email: string; website: string; active: boolean };
 type Catalog = { updated_at: string | null; overdue: boolean; clubs: Club[] };
@@ -44,7 +45,8 @@ export default function PzssCatalogPanel() {
     {preview && <div className="space-y-2 rounded bg-zinc-800 p-4"><p>Dodane: {preview.added.length}, zmienione: {preview.updated.length}, bez zmian: {preview.unchanged.length}, wycofane z listy: {preview.missing.length}, bez licencji: {preview.without_license.length}, bez e-maila: {preview.without_email.length}, niepoprawny e-mail: {preview.invalid_email.length}.</p>
       {([ ["Dodane", preview.added], ["Zmienione", preview.updated], ["Wycofane", preview.missing], ["Bez licencji", preview.without_license], ["Bez e-maila", preview.without_email], ["Niepoprawny e-mail", preview.invalid_email] ] as [string, string[]][]).map(([label, names]) => names.length > 0 && <details key={label}><summary>{label} ({names.length})</summary><p className="whitespace-pre-wrap">{names.join("\n")}</p></details>)}
       <p>Wycofane kluby zachowają dotychczasowe powiązania, ale nie będą dostępne do nowego wyboru.</p><button disabled={busy} onClick={() => void upload(true)} className="rounded bg-green-700 px-4 py-2 disabled:opacity-40">Zatwierdź aktualizację listy</button></div>}
+    <PzssCatalogReview clubs={catalog?.clubs || []} />
     <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Szukaj w katalogu" className="rounded border border-zinc-600 bg-zinc-800 px-3 py-2" />
-    <p>Kluby: {shown.length}</p><div className="max-h-[32rem] overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{["Nazwa skrócona", "Nazwa pełna", "Licencja", "Województwo", "Adres", "WZSS", "Telefon", "E-mail", "WWW", "Status"].map((name) => <th className="p-2" key={name}>{name}</th>)}</tr></thead><tbody>{shown.map((club) => <tr key={club.id} className="border-t border-zinc-700">{[club.short_name, club.full_name, club.license_number, club.voivodeship, club.address, club.wzss, club.phone, club.email, club.website, club.active ? "aktywny" : "wycofany"].map((value, i) => <td key={i} className="p-2">{value || "—"}</td>)}</tr>)}</tbody></table></div>
+    <p>Kluby: {shown.length}</p><div className="max-h-[32rem] overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{["Nazwa skrócona", "Nazwa pełna", "Licencja", "Telefon", "E-mail", "Status", "Województwo", "Adres", "WZSS", "WWW"].map((name) => <th className="p-2" key={name}>{name}</th>)}</tr></thead><tbody>{shown.map((club) => <tr key={club.id} className="border-t border-zinc-700">{[club.short_name, club.full_name, club.license_number, club.phone, club.email, club.active ? "aktywny" : "wycofany", club.voivodeship, club.address, club.wzss, club.website].map((value, i) => <td key={i} className="p-2">{value || "—"}</td>)}</tr>)}</tbody></table></div>
   </div>;
 }

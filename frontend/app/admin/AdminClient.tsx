@@ -3849,13 +3849,14 @@ export default function AdminClient({
           <section className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-x-auto">
             <PzssCatalogPanel />
             <div className="min-w-[1460px]">
-              <div className="grid grid-cols-[1fr_1.35fr_1fr_0.9fr_0.95fr_0.95fr_1fr_1.45fr] gap-4 px-5 py-4 text-sm font-bold text-gray-400 border-b border-zinc-800">
+              <div className="grid grid-cols-[1.1fr_1.35fr_1fr_1fr_1.3fr_0.9fr_0.95fr_1fr_1.45fr] gap-4 px-5 py-4 text-sm font-bold text-gray-400 border-b border-zinc-800">
                 <p>Nazwa skrócona</p>
                 <p>Nazwa pełna</p>
-                <p>Kontakt</p>
+                <p>Licencja</p>
+                <p>Telefon</p>
+                <p>E-mail</p>
                 <p>Status</p>
                 <p>Online</p>
-                <p>Licencja klubowa</p>
                 <p>Premium org.</p>
                 <p>Akcje</p>
               </div>
@@ -3867,7 +3868,7 @@ export default function AdminClient({
               ) : pzssClubs.map((club) => (
                 <div
                   key={club.id}
-                  className={`grid grid-cols-[1fr_1.35fr_1fr_0.9fr_0.95fr_0.95fr_1fr_1.45fr] gap-4 px-5 py-4 items-center border-b border-zinc-800 last:border-b-0 ${
+                  className={`grid grid-cols-[1.1fr_1.35fr_1fr_1fr_1.3fr_0.9fr_0.95fr_1fr_1.45fr] gap-4 px-5 py-4 items-center border-b border-zinc-800 last:border-b-0 ${
                     club.status === "pending" ? "bg-yellow-950/20" : ""
                   }`}
                 >
@@ -3887,14 +3888,24 @@ export default function AdminClient({
                     {club.full_name || "brak"}
                   </p>
 
-                  <div className="text-sm">
+                  {club.status === "approved" ? (
                     <p className="text-gray-300">
-                      {club.email}
+                      {club.license_number || "brak"}
                     </p>
-                    <p className="text-gray-500">
-                      {club.phone_number || "brak telefonu"}
-                    </p>
-                  </div>
+                  ) : (
+                    <input
+                      value={clubLicenseInputs[club.id] || ""}
+                      onChange={(event) => setClubLicenseInputs((currentInputs) => ({
+                        ...currentInputs,
+                        [club.id]: event.target.value,
+                      }))}
+                      placeholder="nr licencji PZSS"
+                      className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
+                    />
+                  )}
+
+                  <p className="text-sm text-gray-300">{club.phone_number || "brak telefonu"}</p>
+                  <p className="text-sm text-gray-300">{club.email || "brak e-maila"}</p>
 
                   <div>
                     <p className={club.status === "approved" ? "font-bold text-green-400" : club.status === "rejected" ? "font-bold text-red-400" : "font-bold text-yellow-300"}>
@@ -3933,21 +3944,7 @@ export default function AdminClient({
                     </p>
                   </div>
 
-                  {club.status === "approved" ? (
-                    <p className="text-gray-300">
-                      {club.license_number || "brak"}
-                    </p>
-                  ) : (
-                    <input
-                      value={clubLicenseInputs[club.id] || ""}
-                      onChange={(event) => setClubLicenseInputs((currentInputs) => ({
-                        ...currentInputs,
-                        [club.id]: event.target.value,
-                      }))}
-                      placeholder="nr licencji PZSS"
-                      className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                    />
-                  )}
+
 
                   <div className="space-y-1 text-sm">
                     <label className="flex items-center gap-2 text-gray-200">
