@@ -248,7 +248,9 @@ export default function OrganizerCompetitionPage() {
     club: "",
   });
   const [manualDisciplines, setManualDisciplines] = useState<ManualDisciplineSelection[]>([]);
-  const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string}[]>([]);
+  const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string; full_name: string; address: string; license_number: string}[]>([]);
+  const [manualCatalogClubId, setManualCatalogClubId] = useState("");
+  const [manualClubSearch, setManualClubSearch] = useState("");
   const [manualSaving, setManualSaving] = useState(false);
   const [manualFormMessage, setManualFormMessage] = useState("");
   const [manualFormErrors, setManualFormErrors] = useState<ManualFormErrors>({});
@@ -550,6 +552,8 @@ export default function OrganizerCompetitionPage() {
   }, []);
 
   function resetManualParticipantForm() {
+    setManualCatalogClubId("");
+    setManualClubSearch("");
     setManualParticipant({
       first_name: "",
       last_name: "",
@@ -644,6 +648,7 @@ export default function OrganizerCompetitionPage() {
           },
           body: JSON.stringify({
             ...manualParticipant,
+            catalog_club_id: manualCatalogClubId && manualCatalogClubId !== "none" ? Number(manualCatalogClubId) : null,
             disciplines: manualDisciplines,
           }),
         }
@@ -1892,14 +1897,15 @@ export default function OrganizerCompetitionPage() {
                             <span className="text-sm font-semibold text-gray-700">
                               Klub
                             </span>
-                            <input
-                              list="manual-club-options"
-                              value={manualParticipant.club}
-                              onChange={(event) => updateManualParticipantField("club", event.target.value)}
-                              placeholder="Klub albo Brak"
-                              className={manualInputClass("club")}
-                            />
-                            <datalist id="manual-club-options">{catalogClubs.map((club) => <option key={club.id} value={club.short_name} />)}</datalist>
+                            {catalogClubs.length ? <><input value={manualClubSearch} onChange={(event) => setManualClubSearch(event.target.value)} placeholder="Szukaj klubu" className={manualInputClass("club")} /><select value={manualCatalogClubId} onChange={(event) => {
+                              const value = event.target.value;
+                              const selected = catalogClubs.find((item) => String(item.id) === value);
+                              setManualCatalogClubId(value);
+                              updateManualParticipantField("club", value === "none" ? "Brak" : selected?.short_name || "");
+                            }} className={manualInputClass("club")}>
+                              <option value="">Wybierz klub</option><option value="none">Brak</option>
+                              {catalogClubs.filter((item) => String(item.id) === manualCatalogClubId || `${item.short_name} ${item.full_name} ${item.address}`.toLocaleLowerCase("pl").includes(manualClubSearch.toLocaleLowerCase("pl"))).map((item) => <option key={item.id} value={item.id}>{item.short_name} — {item.full_name} • {item.address} • {item.license_number || "brak licencji"}</option>)}
+                            </select></> : <input value={manualParticipant.club} onChange={(event) => updateManualParticipantField("club", event.target.value)} placeholder="Klub albo Brak" className={manualInputClass("club")} />}
                             {manualErrorText("club")}
                           </label>
                         </div>

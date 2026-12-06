@@ -650,7 +650,7 @@ function OrganizerContent() {
   const [clubDiscountScope, setClubDiscountScope] = useState<"competition" | "discipline">("competition");
   const [clubDiscountAmount, setClubDiscountAmount] = useState("");
   const [clubDiscountClubs, setClubDiscountClubs] = useState("");
-  const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string; full_name: string}[]>([]);
+  const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string; full_name: string; address: string; license_number: string}[]>([]);
   const [clubDiscountIds, setClubDiscountIds] = useState<number[]>([]);
   const [clubDiscountSearch, setClubDiscountSearch] = useState("");
   const [message, setMessage] = useState("");
@@ -2600,8 +2600,8 @@ function OrganizerContent() {
                       <label htmlFor="competition-club-discount-clubs" className="mb-2 block text-sm font-bold text-gray-200">Kluby objęte zniżką *</label>
                       {catalogClubs.length ? <>
                         <input id="competition-club-discount-clubs" placeholder="Szukaj klubu" value={clubDiscountSearch} onChange={(event) => setClubDiscountSearch(event.target.value)} className={requiredFieldClass(Boolean(clubDiscountIds.length))} />
-                        <div className="mt-2 flex flex-wrap gap-2">{clubDiscountIds.map((id) => { const club = catalogClubs.find((item) => item.id === id); return <button type="button" key={id} onClick={() => setClubDiscountIds((ids) => ids.filter((value) => value !== id))} className="rounded bg-green-800 px-3 py-2">{club?.short_name || `Klub ${id}`} ×</button>; })}</div>
-                        <div className="mt-2 max-h-48 overflow-y-auto rounded border border-zinc-700">{catalogClubs.filter((club) => !clubDiscountIds.includes(club.id) && (club.short_name + " " + club.full_name).toLocaleLowerCase("pl").includes(clubDiscountSearch.toLocaleLowerCase("pl"))).slice(0, 30).map((club) => <button type="button" key={club.id} onClick={() => { setClubDiscountIds((ids) => [...ids, club.id]); setClubDiscountSearch(""); }} className="block w-full px-3 py-2 text-left hover:bg-zinc-700">{club.short_name}</button>)}</div>
+                        <div className="mt-2 flex flex-wrap gap-2">{clubDiscountIds.map((id) => { const club = catalogClubs.find((item) => item.id === id); return <button type="button" key={id} onClick={() => setClubDiscountIds((ids) => ids.filter((value) => value !== id))} className="rounded bg-green-800 px-3 py-2">{club ? `${club.short_name} — ${club.address || club.full_name}` : `Klub ${id}`} ×</button>; })}</div>
+                        <div className="mt-2 max-h-48 overflow-y-auto rounded border border-zinc-700">{catalogClubs.filter((club) => !clubDiscountIds.includes(club.id) && (club.short_name + " " + club.full_name).toLocaleLowerCase("pl").includes(clubDiscountSearch.toLocaleLowerCase("pl"))).slice(0, 30).map((club) => <button type="button" key={club.id} onClick={() => { setClubDiscountIds((ids) => [...ids, club.id]); setClubDiscountSearch(""); }} className="block w-full px-3 py-2 text-left hover:bg-zinc-700">{club.short_name} — {club.full_name} • {club.address || "brak adresu"} • {club.license_number || "brak licencji"}</button>)}</div>
                         {!clubDiscountIds.length && clubDiscountClubs && <p className="text-yellow-300">Dotychczasowe ustawienie: {clubDiscountClubs}. Wybierz kluby z katalogu.</p>}
                       </> : <input id="competition-club-discount-clubs" value={clubDiscountClubs} onChange={(event) => setClubDiscountClubs(event.target.value)} className={requiredFieldClass(hasText(clubDiscountClubs))} placeholder="Nazwa klubu" />}
                     </div>

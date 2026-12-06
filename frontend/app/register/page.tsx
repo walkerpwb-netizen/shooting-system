@@ -19,6 +19,7 @@ type VerifiedPzssClub = {
   short_name: string;
   full_name: string;
   license_number: string;
+  address?: string;
 };
 
 const requiredConsents = [
@@ -374,14 +375,13 @@ function RegisterForm() {
           {isClubRegistration && (
             <>
               <label htmlFor="catalog-club">Klub PZSS</label>
-              <input id="catalog-club" list="catalog-club-options" required value={clubShortName} onChange={(event) => {
-                const value = event.target.value;
-                const selected = catalogClubs.find((club) => club.short_name === value);
-                setCatalogClubId(selected ? String(selected.id) : "");
-                setClubShortName(value);
-                setClubFullName(selected?.full_name || "");
+              <input id="catalog-club" required value={clubShortName} onChange={(event) => {
+                setCatalogClubId("");
+                setClubShortName(event.target.value);
+                setClubFullName("");
               }} placeholder="Wpisz nazwę skróconą i wybierz klub z listy" className="border border-gray-300 rounded-xl px-4 py-3 text-black" />
-              <datalist id="catalog-club-options">{catalogClubs.map((club) => <option key={club.id} value={club.short_name}>{club.full_name}</option>)}</datalist>
+              {!catalogClubId && clubShortName.trim().length >= 2 && <div className="max-h-48 overflow-auto rounded-xl border border-gray-300 bg-white text-black">{catalogClubs.filter((club) => club.short_name.toLocaleLowerCase("pl").includes(clubShortName.toLocaleLowerCase("pl"))).slice(0, 20).map((club) => <button type="button" key={club.id} onClick={() => { setCatalogClubId(String(club.id)); setClubShortName(club.short_name); setClubFullName(club.full_name); }} className="block w-full px-3 py-2 text-left hover:bg-gray-100"><strong>{club.short_name}</strong><span className="block text-sm">{club.full_name} • {club.address || "brak adresu"} • {club.license_number || "brak licencji"}</span></button>)}</div>}
+              {catalogClubId && <p className="text-sm text-gray-600">Wybrano: {clubFullName} • {catalogClubs.find((club) => String(club.id) === catalogClubId)?.address || "brak adresu"}</p>}
               <input required value={clubLicense} onChange={(event) => setClubLicense(event.target.value)} placeholder="Numer licencji klubu PZSS" className="border border-gray-300 rounded-xl px-4 py-3 text-black" />
               <p className="text-sm text-gray-600">Adres e-mail musi być zgodny z adresem klubu na liście PZSS. Nieaktualny adres należy najpierw zmienić w PZSS i poczekać na aktualizację listy w systemie.</p>
             </>

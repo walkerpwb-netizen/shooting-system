@@ -112,6 +112,26 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(main.configured_club_discount_applies(event, "Nowa nazwa", club.id))
         self.assertFalse(main.configured_club_discount_applies(event, club.short_name, None))
 
+    def test_missing_license_and_duplicate_names_are_distinct_and_stable(self):
+        data = workbook([
+            ["Ten sam skrót", "", "Region", "Związek", "", "a@example.test", ""],
+            ["Pełna nazwa A", None, "Adres A"],
+            ["Ten sam skrót", "LK-100/2027", "Region", "Związek", "", "b@example.test", ""],
+            ["Pełna nazwa B", None, "Adres B"],
+        ])
+        preview = self.upload(data, False)
+        self.assertEqual(len(preview["added"]), 2)
+        self.assertEqual(preview["without_license"], ["Ten sam skrót"])
+        self.upload(data, True)
+        ids = {c.full_name: c.id for c in self.db.query(PzssCatalogClub).all()}
+        self.assertEqual(len(ids), 2)
+        self.upload(data, True)
+        self.assertEqual(ids, {c.full_name: c.id for c in self.db.query(PzssCatalogClub).all()})
+        no_license = self.db.query(PzssCatalogClub).filter_by(full_name="Pełna nazwa A").one()
+        form = main.PzssClubRegisterData(catalog_club_id=no_license.id, license_number="", short_name=no_license.short_name, full_name=no_license.full_name, email=no_license.email, phone_number="123456789", password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
+        with patch("main.validate_registration_form_integrity"), self.assertRaises(HTTPException):
+            main.register_pzss_club(form, db=self.db)
+
     def test_same_license_base_twice_is_rejected(self):
         contents = workbook([["Klub 1", "LK-1/2026"], ["Pełna 1"], ["Klub 2", "LK-1/2027"], ["Pełna 2"]])
         with self.assertRaises(ValueError):

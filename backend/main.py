@@ -675,6 +675,7 @@ class CancelCompetitionData(BaseModel):
 
 
 class ManualParticipantData(BaseModel):
+    catalog_club_id: Optional[int] = None
     first_name: str
     last_name: str
     birth_date: str
@@ -11191,28 +11192,43 @@ async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(F
     expected_token = hashlib.sha256(json.dumps(preview_state, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if apply and preview_token != expected_token:
         raise HTTPException(409, "Lista lub plik zmieniły się od podglądu. Sprawdź plik ponownie.")
-    by_name = {normalize_text(c.short_name).casefold(): c for c in existing}
+    by_name = {}
     by_license = {}
     for club in existing:
-        by_license.setdefault(catalog_license_key(club.license_number), []).append(club)
+        by_name.setdefault(normalize_search_text(club.short_name).strip(), []).append(club)
+        key = catalog_license_key(club.license_number)
+        if key:
+            by_license.setdefault(key, []).append(club)
     seen = set()
-    result = {"preview_token": expected_token, "added": [], "updated": [], "unchanged": [], "missing": [], "without_email": [], "invalid_email": []}
+    result = {"preview_token": expected_token, "added": [], "updated": [], "unchanged": [], "missing": [], "without_email": [], "invalid_email": [], "without_license": []}
     assignments = []
     for item in incoming:
-        named = by_name.get(normalize_text(item.short_name).casefold())
-        license_matches = by_license.get(catalog_license_key(item.license_number), [])
-        if (len(license_matches) > 1 or (named and license_matches and named.id != license_matches[0].id)
-                or (named and catalog_license_key(named.license_number) != catalog_license_key(item.license_number))):
-            raise HTTPException(400, f"Wiersz {item.row}: niejednoznaczne dopasowanie klubu")
-        if not named and license_matches and normalize_search_text(license_matches[0].full_name).strip() != normalize_search_text(item.full_name).strip():
-            raise HTTPException(400, f"Wiersz {item.row}: numer licencji pasuje do klubu o innej pełnej nazwie; wymagane sprawdzenie")
-        club = named or (license_matches[0] if license_matches else None)
+        name_matches = by_name.get(normalize_search_text(item.short_name).strip(), [])
+        key = catalog_license_key(item.license_number)
+        license_matches = by_license.get(key, []) if key else []
+        if len(license_matches) > 1:
+            raise HTTPException(400, f"Wiersz {item.row}: niejednoznaczny numer licencji")
+        if license_matches:
+            club = license_matches[0]
+            if club not in name_matches and normalize_search_text(club.full_name).strip() != normalize_search_text(item.full_name).strip():
+                raise HTTPException(400, f"Wiersz {item.row}: numer licencji pasuje do klubu o innej nazwie; wymagane sprawdzenie")
+        elif name_matches:
+            exact = [c for c in name_matches if normalize_search_text(c.full_name).strip() == normalize_search_text(item.full_name).strip() and normalize_search_text(c.address).strip() == normalize_search_text(item.address).strip()]
+            if len(exact) != 1:
+                raise HTTPException(400, f"Wiersz {item.row}: niejednoznaczne dopasowanie klubu; wymagane sprawdzenie")
+            club = exact[0]
+            if key and catalog_license_key(club.license_number) and key != catalog_license_key(club.license_number):
+                raise HTTPException(400, f"Wiersz {item.row}: zmienił się numer licencji; wymagane sprawdzenie")
+        else:
+            club = None
         if club and club.id in seen:
             raise HTTPException(400, f"Wiersz {item.row}: kilka pozycji wskazuje ten sam klub")
         if club:
             seen.add(club.id)
         changed = not club or not club.active or any((getattr(club, f) or "") != getattr(item, f) for f in CATALOG_FIELDS)
         result["added" if not club else "updated" if changed else "unchanged"].append(item.short_name)
+        if not item.license_number:
+            result["without_license"].append(item.short_name)
         if not item.email:
             result["without_email"].append(item.short_name)
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", item.email):
@@ -12518,7 +12534,7 @@ def register_pzss_club(
         raise HTTPException(status_code=400, detail="Wybierz klub z aktualnej listy PZSS")
     if not catalog_club.email or catalog_club.email.strip().casefold() != email.casefold():
         raise HTTPException(status_code=400, detail="Adres e-mail musi być zgodny z adresem klubu na liście PZSS. Jeśli jest nieaktualny, zmień go w PZSS i poczekaj na aktualizację listy w systemie.")
-    if normalize_text(data.license_number).casefold() != normalize_text(catalog_club.license_number).casefold():
+    if not normalize_text(catalog_club.license_number) or normalize_text(data.license_number).casefold() != normalize_text(catalog_club.license_number).casefold():
         raise HTTPException(status_code=400, detail="Numer licencji nie zgadza się z aktualną listą PZSS")
     short_name = catalog_club.short_name
     full_name = catalog_club.full_name
@@ -12551,7 +12567,7 @@ def register_pzss_club(
         db.query(User)
         .filter(
             User.account_type == PZSS_CLUB_ACCOUNT_TYPE,
-            or_(User.catalog_club_id == catalog_club.id, func.lower(User.pzss_club_short_name) == short_name.lower()),
+            or_(User.catalog_club_id == catalog_club.id, User.pzss_club_license_number == catalog_club.license_number),
         )
         .first()
     )
@@ -13889,7 +13905,13 @@ def organizer_add_manual_participant(
 
     selected_catalog_club = None
     if club.casefold() != "brak":
-        selected_catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, func.lower(PzssCatalogClub.short_name) == club.lower()).first()
+        if data.catalog_club_id:
+            selected_catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, PzssCatalogClub.id == data.catalog_club_id).first()
+        else:
+            matches = db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, func.lower(PzssCatalogClub.short_name) == club.lower()).all()
+            if len(matches) > 1:
+                raise HTTPException(status_code=400, detail="Wybierz konkretny klub z listy PZSS — nazwa występuje więcej niż raz")
+            selected_catalog_club = matches[0] if matches else None
         if db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first() and not selected_catalog_club:
             raise HTTPException(status_code=400, detail="Wybierz klub z listy PZSS albo wpisz Brak")
         if selected_catalog_club:
@@ -17057,7 +17079,8 @@ def update_me(
 
         legacy_membership_matches = (selected_verified_club.catalog_club_id is None
                                      and db_user.verified_club_id == selected_verified_club.id
-                                     and normalize_search_text(pzss_club_display_name(selected_verified_club)).strip() == normalize_search_text(club).strip())
+                                     and normalize_search_text(pzss_club_display_name(selected_verified_club)).strip() == normalize_search_text(club).strip()
+                                     and db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, func.lower(PzssCatalogClub.short_name) == club.lower()).count() == 1)
         if selected_catalog_club and selected_verified_club.catalog_club_id != selected_catalog_club.id and not legacy_membership_matches:
             raise HTTPException(status_code=400, detail="Wybrane kluby nie są zgodne")
         if not selected_catalog_club and selected_verified_club.id != db_user.verified_club_id and db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first():

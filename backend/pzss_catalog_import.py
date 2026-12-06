@@ -33,7 +33,6 @@ def parse_club_workbook(contents: bytes) -> list[ImportedClub]:
             raise ValueError("Nieprawidłowy nagłówek tabeli klubów")
         clubs = []
         pending = None
-        seen_names = set()
         seen_licenses = set()
         for row_number, values in enumerate(rows, start=2):
             values = list(values) + [None] * max(0, 7 - len(values))
@@ -42,23 +41,21 @@ def parse_club_workbook(contents: bytes) -> list[ImportedClub]:
             name, license_number, region, wzss, phone, email, website = map(clean, values[:7])
             if not any(clean(value) for value in values):
                 continue
-            if license_number:
-                if pending:
-                    raise ValueError(f"Wiersz {pending[-1]}: brak pełnej nazwy klubu")
+            if pending is None:
                 if not name:
                     raise ValueError(f"Wiersz {row_number}: brak nazwy skróconej")
-                name_key, license_key = name.casefold(), license_number.casefold().split("/", 1)[0]
-                if name_key in seen_names or license_key in seen_licenses:
-                    raise ValueError(f"Wiersz {row_number}: powtórzona nazwa lub licencja")
-                seen_names.add(name_key)
-                seen_licenses.add(license_key)
+                license_key = license_number.casefold().split("/", 1)[0]
+                if license_key and license_key in seen_licenses:
+                    raise ValueError(f"Wiersz {row_number}: powtórzona licencja")
+                if license_key:
+                    seen_licenses.add(license_key)
                 pending = (name, license_number, region, wzss, phone, email, website, row_number)
-            elif pending and name:
+            elif name and not license_number:
                 clubs.append(ImportedClub(pending[0], name, pending[1], pending[2], region,
                                           pending[3], pending[4], pending[5], pending[6], pending[7]))
                 pending = None
             else:
-                raise ValueError(f"Wiersz {row_number}: nieoczekiwany wiersz tabeli")
+                raise ValueError(f"Wiersz {row_number}: brak pełnej nazwy klubu lub nieoczekiwana licencja")
         if pending:
             raise ValueError(f"Wiersz {pending[-1]}: brak pełnej nazwy klubu")
         if not clubs:

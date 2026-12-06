@@ -29,6 +29,7 @@ type VerifiedPzssClub = {
   short_name: string;
   full_name: string;
   license_number: string;
+  address?: string;
 };
 
 type UserProfile = {
@@ -1653,6 +1654,8 @@ export default function ProfilePage() {
                       className={fieldClassNameFor(clubFieldTone)}
                     />
 
+                    {catalogClubId && <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{(() => { const selected = catalogClubs.find((item) => String(item.id) === catalogClubId); return selected ? `${selected.full_name} • ${selected.address || "brak adresu"}` : ""; })()}</p>}
+
                     {clubSuggestionsOpen && matchingCatalogClubs.length > 0 && (
                       <ul
                         id="verified-club-suggestions"
@@ -1665,8 +1668,16 @@ export default function ProfilePage() {
                               type="button"
                               onMouseDown={(event) => event.preventDefault()}
                               onClick={() => {
+                                const previous = verifiedClubs.find((item) => item.id === profile?.verified_club_id);
+                                const ambiguousLegacy = previous && !previous.catalog_club_id && normalizeClubSearch(previous.short_name) === normalizeClubSearch(catalogClub.short_name) && catalogClubs.filter((candidate) => normalizeClubSearch(candidate.short_name) === normalizeClubSearch(catalogClub.short_name)).length > 1;
+                                if (ambiguousLegacy) {
+                                  setVerifiedClubId(String(previous.id));
+                                  setMessage("Ta nazwa należy do kilku klubów. Poproś administratora o powiązanie istniejącego konta klubu przed wyborem.");
+                                  setClubSuggestionsOpen(false);
+                                  return;
+                                }
                                 setCatalogClubId(String(catalogClub.id));
-                                const linked = verifiedClubs.find((item) => item.catalog_club_id === catalogClub.id || (!item.catalog_club_id && item.id === profile?.verified_club_id && normalizeClubSearch(item.short_name) === normalizeClubSearch(catalogClub.short_name)));
+                                const linked = verifiedClubs.find((item) => item.catalog_club_id === catalogClub.id || (!item.catalog_club_id && item.id === profile?.verified_club_id && normalizeClubSearch(item.short_name) === normalizeClubSearch(catalogClub.short_name) && catalogClubs.filter((candidate) => normalizeClubSearch(candidate.short_name) === normalizeClubSearch(catalogClub.short_name)).length === 1));
                                 setVerifiedClubId(linked ? String(linked.id) : "");
                                 setClub(catalogClub.short_name);
                                 setLicenseClubCode(catalogClub.license_number || licenseClubCode);
@@ -1682,7 +1693,7 @@ export default function ProfilePage() {
                                 </span>
                               )}
                               <span className="mt-1 block text-xs font-semibold text-green-700 dark:text-green-300">
-                                Klub z listy PZSS
+                                {catalogClub.address || "brak adresu"} • {catalogClub.license_number || "brak licencji"}
                               </span>
                             </button>
                           </li>
