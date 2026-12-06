@@ -153,6 +153,7 @@ type AdminDiscipline = {
 };
 
 type AdminCompetition = {
+  has_pzss_communique: boolean;
   id: number;
   name: string;
   date: string;
@@ -1469,7 +1470,7 @@ export default function AdminClient({
     }
   }
 
-  async function downloadCompetitionPzssCommuniquesPdf(competition: AdminCompetition, officials: PzssOfficials) {
+  async function downloadCompetitionPzssCommuniquesPdf(competition: AdminCompetition, officials?: PzssOfficials) {
     const token = getAccessToken();
 
     try {
@@ -1479,8 +1480,8 @@ export default function AdminClient({
       const response = await fetch(
         apiUrl(`/admin/competitions/${competition.id}/pzss-communiques.pdf`),
         {
-          method: "POST",
-          body: JSON.stringify(officials),
+          method: officials ? "POST" : "GET",
+          ...(officials ? { body: JSON.stringify(officials) } : {}),
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
@@ -1494,6 +1495,7 @@ export default function AdminClient({
         return;
       }
 
+      setCompetitions((current) => current.map((item) => item.id === competition.id ? { ...item, has_pzss_communique: true } : item));
       const blob = await response.blob();
       const fileUrl = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -1504,7 +1506,7 @@ export default function AdminClient({
       link.remove();
       window.URL.revokeObjectURL(fileUrl);
       setPzssDialogCompetition(null);
-      setMessage("Komunikaty dla PZSS wygenerowane ✅");
+      setMessage(officials ? "Komunikaty dla PZSS wygenerowane ✅" : "Komunikaty dla PZSS pobrane ✅");
     } catch (error) {
       console.error(error);
       setMessage("Błąd połączenia z serwerem ❌");
@@ -4164,13 +4166,13 @@ export default function AdminClient({
 
                             <button
                               type="button"
-                              onClick={() => { setMessage(""); setPzssDialogCompetition(competition); }}
+                              onClick={() => { setMessage(""); if (competition.has_pzss_communique) void downloadCompetitionPzssCommuniquesPdf(competition); else setPzssDialogCompetition(competition); }}
                               disabled={competitionPzssPdfDownloadingId === competition.id}
                               className="bg-sky-700 hover:bg-sky-600 disabled:bg-gray-600 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-semibold transition"
                             >
                               {competitionPzssPdfDownloadingId === competition.id
-                                ? "Generuję..."
-                                : "Komunikaty dla PZSS"}
+                                ? "Przygotowuję..."
+                                : competition.has_pzss_communique ? "Pobierz Komunikaty PZSS" : "Komunikaty dla PZSS"}
                             </button>
 
                             <button

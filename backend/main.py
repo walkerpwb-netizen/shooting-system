@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import func, or_, text
+from sqlalchemy.exc import IntegrityError
 from PIL import Image, ImageOps, ImageDraw, ImageFont, UnidentifiedImageError
 from html import escape
 from pywebpush import WebPushException, webpush
@@ -47,6 +48,7 @@ from models import (
     ShootingRangeSubmission,
     User,
     Competition,
+    PzssCommunique,
     PublicOrganizer,
     Discipline,
     CompetitionParticipant,
@@ -4214,6 +4216,7 @@ def delete_competition_with_dependencies(competition: Competition, db):
         .delete()
     )
 
+    db.query(PzssCommunique).filter(PzssCommunique.competition_id == competition.id).delete()
     db.delete(competition)
 
 
@@ -11992,6 +11995,8 @@ def admin_get_competitions(
         .all()
     )
 
+    saved_pzss_ids = {row[0] for row in db.query(PzssCommunique.competition_id).all()}
+
     result = []
 
     for competition in sort_competitions_by_nearest_date(competitions):
@@ -12019,6 +12024,7 @@ def admin_get_competitions(
 
         result.append({
             "id": competition.id,
+            "has_pzss_communique": competition.id in saved_pzss_ids,
             "name": competition.name,
             "event_type": competition_event_type(competition),
             "description": getattr(competition, "description", "") or "",
@@ -12119,6 +12125,46 @@ def download_admin_competition_results_pdf(
     )
 
 
+def pzss_pdf_response(competition: Competition, pdf_bytes: bytes):
+    filename = f"komunikaty-dla-pzss-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
+    return Response(content=pdf_bytes, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "no-store",
+    })
+
+
+def saved_pzss_pdf(competition_id: int, db):
+    saved = db.get(PzssCommunique, competition_id)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Komunikaty dla PZSS nie zostały jeszcze wygenerowane")
+    return saved.pdf
+
+
+def generate_and_save_pzss_pdf(competition: Competition, officials: PzssCommuniqueOfficials, db):
+    existing = db.get(PzssCommunique, competition.id)
+    if existing:
+        return existing.pdf
+    pdf = build_pzss_communiques_pdf(competition, db, *officials.cleaned_names())
+    db.add(PzssCommunique(competition_id=competition.id, pdf=pdf))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        # Another request may have saved the first PDF while this one was generated.
+        existing = db.get(PzssCommunique, competition.id)
+        if existing is None:
+            raise
+        return existing.pdf
+    return pdf
+
+
+@app.get("/admin/competitions/{competition_id}/pzss-communiques.pdf")
+def get_admin_pzss_communiques_pdf(competition_id: int, admin: User = Depends(get_current_admin), db=Depends(get_db)):
+    auto_complete_started_competitions(db)
+    competition = get_admin_completed_competition_or_404(competition_id, db)
+    return pzss_pdf_response(competition, saved_pzss_pdf(competition.id, db))
+
+
 @app.post("/admin/competitions/{competition_id}/pzss-communiques.pdf")
 def download_admin_pzss_communiques_pdf(
     competition_id: int,
@@ -12128,17 +12174,7 @@ def download_admin_pzss_communiques_pdf(
 ):
     auto_complete_started_competitions(db)
     competition = get_admin_completed_competition_or_404(competition_id, db)
-    pdf_bytes = build_pzss_communiques_pdf(competition, db, *officials.cleaned_names())
-    filename = f"komunikaty-dla-pzss-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
-
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return pzss_pdf_response(competition, generate_and_save_pzss_pdf(competition, officials, db))
 
 
 @app.delete("/admin/competitions/{competition_id}")
@@ -13172,13 +13208,20 @@ def get_my_competitions(
     judges_counts = count_judges_by_competition(db, competition_ids)
     missing_judges = missing_judge_disciplines_by_competition(db, competition_ids)
 
+    saved_pzss_ids = {row[0] for row in db.query(PzssCommunique.competition_id).filter(
+        PzssCommunique.competition_id.in_(competition_ids)
+    ).all()}
+
     return [
-        competition_list_row(
-            competition,
-            disciplines_count=disciplines_counts.get(competition.id, 0),
-            shooters_count=shooters_counts.get(competition.id, 0),
-            judges_count=judges_counts.get(competition.id, 0),
-            missing_judge_disciplines=missing_judges.get(competition.id, []),
+        dict(
+            competition_list_row(
+                competition,
+                disciplines_count=disciplines_counts.get(competition.id, 0),
+                shooters_count=shooters_counts.get(competition.id, 0),
+                judges_count=judges_counts.get(competition.id, 0),
+                missing_judge_disciplines=missing_judges.get(competition.id, []),
+            ),
+            has_pzss_communique=competition.id in saved_pzss_ids,
         )
         for competition in sort_competitions_by_date(competitions)
     ]
@@ -13754,6 +13797,15 @@ def download_organizer_competition_results_excel(
     )
 
 
+@app.get("/organizer/competitions/{competition_id}/pzss-communiques.pdf")
+def get_organizer_pzss_communiques_pdf(competition_id: int, user: User = Depends(get_current_organizer), db=Depends(get_db)):
+    auto_complete_started_competitions(db)
+    competition = get_organizer_result_competition_or_404(competition_id, user, db)
+    if competition.status != "completed":
+        raise HTTPException(status_code=400, detail="Komunikaty dla PZSS można pobrać po zakończeniu zawodów")
+    return pzss_pdf_response(competition, saved_pzss_pdf(competition.id, db))
+
+
 @app.post("/organizer/competitions/{competition_id}/pzss-communiques.pdf")
 def download_organizer_pzss_communiques_pdf(
     competition_id: int,
@@ -13774,17 +13826,7 @@ def download_organizer_pzss_communiques_pdf(
             detail="Komunikaty dla PZSS można wygenerować po zakończeniu zawodów"
         )
 
-    pdf_bytes = build_pzss_communiques_pdf(competition, db, *officials.cleaned_names())
-    filename = f"komunikaty-dla-pzss-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
-
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return pzss_pdf_response(competition, generate_and_save_pzss_pdf(competition, officials, db))
 
 
 @app.put("/organizer/competitions/{competition_id}/participants/{participant_id}/payments")

@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Date, Float, Index, Integer, String, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, Date, Float, Index, Integer, LargeBinary, String, ForeignKey, Text, UniqueConstraint
 
 from database import Base
 
@@ -869,6 +869,13 @@ class PublicOrganizer(Base):
     name = Column(String(200), nullable=False, default="")
     description = Column(Text, nullable=False, default="")
     published = Column(Boolean, nullable=False, default=False)
+
+
+class PzssCommunique(Base):
+    __tablename__ = "pzss_communiques"
+
+    competition_id = Column(Integer, ForeignKey("competitions.id", ondelete="CASCADE"), primary_key=True)
+    pdf = Column(LargeBinary, nullable=False)
 
 
 class Competition(Base):
