@@ -1,7 +1,6 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Image from "next/image";
 import Link from "next/link";
 import type { FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -4014,131 +4013,53 @@ export default function AdminClient({
             </div>
           </section>
         ) : activeTab === "competitions" ? (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-x-auto">
-            <div className="min-w-[1200px]">
-              <div className="grid grid-cols-[1.5fr_1fr_1.2fr_0.8fr_1.3fr_1.4fr_0.8fr_0.8fr_1.6fr] gap-4 px-5 py-4 text-sm font-bold text-gray-400 border-b border-zinc-800">
-                <p>Nazwa zawodów</p>
-                <p>Data</p>
-                <p>Lokalizacja</p>
-                <p>Status</p>
-                <p>Organizator</p>
-                <p>Kontakt</p>
-                <p>Dyscypliny</p>
-                <p>Opłata</p>
-                <p>Akcje</p>
-              </div>
+          <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900">
+            {competitions.length === 0 ? (
+              <p className="px-5 py-6 text-gray-400">Brak zawodów w systemie.</p>
+            ) : competitions.map((competition) => {
+              const organizerName = [competition.organizer.last_name, competition.organizer.first_name]
+                .filter(Boolean).join(" ");
+              const expanded = expandedCompetitionId === competition.id;
 
-              {competitions.length === 0 ? (
-                <p className="px-5 py-6 text-gray-400">
-                  Brak zawodów w systemie.
-                </p>
-              ) : competitions.map((competition) => {
-                const organizerName = [
-                  competition.organizer.last_name,
-                  competition.organizer.first_name,
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                const expanded = expandedCompetitionId === competition.id;
-
-                return (
-                  <div
-                    key={competition.id}
-                    className="relative overflow-hidden border-b border-zinc-800 last:border-b-0"
+              return (
+                <div key={competition.id} className="border-b border-zinc-800 last:border-b-0">
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={`admin-competition-${competition.id}`}
+                    onClick={() => setExpandedCompetitionId(expanded ? null : competition.id)}
+                    className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-400 sm:px-5"
                   >
-                    {competition.organizer_logo && (
-                      <Image
-                        src={competition.organizer_logo}
-                        alt=""
-                        fill
-                        sizes="100vw"
-                        className="pointer-events-none object-contain object-center p-3 opacity-10"
-                        unoptimized
-                      />
-                    )}
+                    <span className="min-w-0 flex-1 truncate font-bold text-white" title={competition.name}>{competition.name}</span>
+                    <span className="hidden w-28 shrink-0 truncate text-sm text-gray-300 sm:block">{competition.date}</span>
+                    <span className="hidden w-40 shrink-0 truncate text-sm text-gray-300 lg:block" title={competition.location}>{competition.location}</span>
+                    <span className="hidden w-40 shrink-0 truncate text-sm text-gray-300 xl:block" title={organizerName || competition.created_by}>{organizerName || competition.created_by}</span>
+                    <span className="max-w-24 shrink-0 truncate rounded-full bg-yellow-100 px-2 py-1 text-xs font-bold text-yellow-900 sm:max-w-none">{competition.status}</span>
+                    <span className="shrink-0 text-sm text-gray-300" aria-hidden="true">{expanded ? "▲" : "▼"}</span>
+                  </button>
 
-                    <div className="relative z-10 grid grid-cols-[1.5fr_1fr_1.2fr_0.8fr_1.3fr_1.4fr_0.8fr_0.8fr_1.6fr] gap-4 px-5 py-4 items-center">
-                      <p className="text-white font-bold">
-                        {competition.name}
-                      </p>
-
-                      <p className="text-gray-300">
-                        {competition.date}
-                      </p>
-
-                      <p className="text-gray-300">
-                        {competition.location}
-                      </p>
-
-                      <span className="w-fit bg-yellow-100 text-yellow-900 px-3 py-1 rounded-full text-xs font-bold">
-                        {competition.status}
-                      </span>
-
-                      <div>
-                        <p className="text-white font-semibold">
-                          {organizerName || competition.created_by}
-                        </p>
-
-                        <p className="text-gray-500 text-sm">
-                          {competition.created_by}
-                        </p>
+                  {expanded && (
+                    <div id={`admin-competition-${competition.id}`} className="border-t border-zinc-800 bg-zinc-950 px-4 py-5 sm:px-5">
+                      <div className="grid gap-3 text-sm text-gray-300 sm:grid-cols-2 lg:grid-cols-3">
+                        <p><span className="font-bold text-gray-400">Nazwa zawodów: </span>{competition.name}</p>
+                        <p><span className="font-bold text-gray-400">Data: </span>{competition.date}</p>
+                        <p><span className="font-bold text-gray-400">Lokalizacja: </span>{competition.location}</p>
+                        <p><span className="font-bold text-gray-400">Status: </span>{competition.status}</p>
+                        <p className="break-words"><span className="font-bold text-gray-400">Organizator: </span>{organizerName || competition.created_by}{organizerName && ` (${competition.created_by})`}</p>
+                        <p><span className="font-bold text-gray-400">Dyscypliny: </span>{competition.disciplines.length}</p>
+                        <p><span className="font-bold text-gray-400">Opłata: </span>{competition.entry_fee ? `${competition.entry_fee} zł` : "wg konkurencji"}</p>
+                        <p className="break-words"><span className="font-bold text-gray-400">E-mail: </span>{competition.organizer.email || "brak"}</p>
+                        <p><span className="font-bold text-gray-400">Telefon: </span>{competition.organizer.phone_number || "brak"}</p>
                       </div>
-
-                      <div className="flex flex-wrap gap-2">
-                        <a
-                          href={`mailto:${competition.organizer.email}`}
-                          className="bg-blue-700 hover:bg-blue-600 text-white px-3 py-2 rounded-lg text-sm font-semibold transition"
-                        >
-                          E-mail
-                        </a>
-
-                        {competition.organizer.phone_number ? (
-                          <a
-                            href={`tel:${competition.organizer.phone_number}`}
-                            className="bg-green-700 hover:bg-green-600 text-white px-3 py-2 rounded-lg text-sm font-semibold transition"
-                          >
-                            Telefon
-                          </a>
-                        ) : (
-                          <span className="text-gray-500 text-sm py-2">
-                            Brak telefonu
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-gray-300">
-                        {competition.disciplines.length}
-                      </p>
-
-                      <p className="text-gray-300">
-                        {competition.entry_fee
-                          ? `${competition.entry_fee} zł`
-                          : "wg konkurencji"}
-                      </p>
-
-                      <div className="flex flex-wrap gap-2">
+                      <div className="mt-5 flex flex-wrap gap-2">
+                        {competition.organizer.email && <a href={`mailto:${competition.organizer.email}`} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-600">E-mail</a>}
+                        {competition.organizer.phone_number && <a href={`tel:${competition.organizer.phone_number}`} className="rounded-lg bg-green-700 px-3 py-2 text-sm font-semibold text-white hover:bg-green-600">Telefon</a>}
                         <Link
                           href={`/organizer?admin_edit_competition_id=${competition.id}`}
                           className="bg-green-700 hover:bg-green-600 text-white px-3 py-2 rounded-lg text-sm font-semibold transition"
                         >
                           Edytuj w panelu
                         </Link>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedCompetitionId(
-                              expanded
-                                ? null
-                                : competition.id
-                            )
-                          }
-                          className="bg-zinc-700 hover:bg-zinc-600 text-white px-3 py-2 rounded-lg text-sm font-semibold transition"
-                        >
-                          {expanded
-                            ? "Ukryj"
-                            : "Szczegóły"}
-                        </button>
 
                         <button
                           type="button"
@@ -4197,14 +4118,9 @@ export default function AdminClient({
                           Usuń
                         </button>
                       </div>
-                    </div>
-
-                    {expanded && (
-                      <div className="bg-zinc-950 border-t border-zinc-800 px-5 py-4">
-                        <p className="text-white font-bold mb-3">
-                          Konkurencje
-                        </p>
-
+                      <p className="mb-3 mt-6 font-bold text-white">Konkurencje</p>
+                      <div className="overflow-x-auto">
+                        <div className="min-w-[850px]">
                         <div className="grid grid-cols-[1.4fr_2fr_1fr_0.8fr_1.2fr_1fr] gap-4 text-sm font-bold text-gray-500 border-b border-zinc-800 pb-2 mb-2">
                           <p>Nazwa</p>
                           <p>Opis</p>
@@ -4246,12 +4162,13 @@ export default function AdminClient({
                             </p>
                           </div>
                         ))}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </section>
         ) : activeTab === "shooting-ranges" ? (
           <section className="space-y-6">
