@@ -16807,6 +16807,13 @@ def delete_my_account(
     }
 
 
+def club_can_view_member_profile(club: Optional[User], member: Optional[User]):
+    return bool(
+        club and member and is_approved_pzss_club(club)
+        and getattr(member, "verified_club_id", None) == club.id
+    )
+
+
 def user_profile_response(profile_user: User, current_user: Optional[User], db):
     roles = get_user_roles(profile_user)
     can_view_private = bool(
@@ -16814,6 +16821,7 @@ def user_profile_response(profile_user: User, current_user: Optional[User], db):
         and (
             current_user.email == profile_user.email
             or has_role(current_user, "admin")
+            or club_can_view_member_profile(current_user, profile_user)
         )
     )
 
@@ -16838,6 +16846,7 @@ def user_profile_response(profile_user: User, current_user: Optional[User], db):
         "birth_date": "",
         "phone_number": "",
         "requested_role": "",
+        "organizer_name": "",
         "profile_complete": is_profile_complete(profile_user),
         "profile_photo_url": getattr(profile_user, "profile_photo_url", "") or "",
         "achievements": user_achievements(profile_user.email, db),
@@ -16857,6 +16866,7 @@ def user_profile_response(profile_user: User, current_user: Optional[User], db):
             "birth_date": profile_user.birth_date or "",
             "phone_number": profile_user.phone_number or "",
             "requested_role": profile_user.requested_role or "",
+            "organizer_name": profile_user.organizer_name or "",
         })
 
     return response
@@ -16923,6 +16933,7 @@ def get_participant_profile(
     can_view_profile_private = bool(
         is_owner
         or (current_user and has_role(current_user, "admin"))
+        or club_can_view_member_profile(current_user, participant_user)
     )
     public_data = public_participant(
         participant,
@@ -16952,6 +16963,7 @@ def get_participant_profile(
         "birth_date": "",
         "phone_number": "",
         "requested_role": "",
+        "organizer_name": "",
         "profile_complete": False,
         "profile_photo_url": getattr(participant_user, "profile_photo_url", "") or "" if participant_user else "",
         "achievements": user_achievements(participant_user.email, db) if participant_user else [],
@@ -16984,6 +16996,7 @@ def get_participant_profile(
             "birth_date": participant_user.birth_date or "",
             "phone_number": participant_user.phone_number or "",
             "requested_role": participant_user.requested_role or "",
+            "organizer_name": participant_user.organizer_name or "",
             "profile_complete": is_profile_complete(participant_user),
         })
 

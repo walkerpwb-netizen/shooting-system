@@ -32,6 +32,7 @@ type ParticipantProfile = {
   birth_date: string;
   phone_number: string;
   requested_role: string;
+  organizer_name: string;
   profile_photo_url: string;
   profile_complete: boolean;
   achievements: Achievement[];
@@ -360,8 +361,11 @@ export default function ParticipantProfilePage() {
                     />
                   </ProfileSection>
 
-                  {hasShooterRole && (
+                  {(hasShooterRole || profile.organizer_name) && (
                     <ProfileSection title="Pozostałe dane">
+                      {profile.organizer_name && (
+                        <ProfileField label="Nazwa organizatora" value={profile.organizer_name} />
+                      )}
                       <ProfileField
                         label="Rola w systemie"
                         value={rolesText || "Brak"}
@@ -378,7 +382,7 @@ export default function ParticipantProfilePage() {
                   Widoczność danych
                 </h2>
                 <p className="mt-3 text-sm leading-6 text-zinc-600 dark:text-red-100/80">
-                  Publiczny profil pokazuje dane sportowe i trofea zawodnika. Dane kontaktowe oraz numery licencji są widoczne tylko dla właściciela profilu, administratora albo uprawnionych osób obsługujących zawody.
+                  Publiczny profil pokazuje dane sportowe i trofea zawodnika. Dane kontaktowe oraz numery licencji są widoczne dla właściciela profilu, administratora oraz zatwierdzonego klubu, do którego zawodnik należy.
                 </p>
               </div>
             </section>
