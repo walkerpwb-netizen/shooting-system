@@ -17,6 +17,7 @@ import {
   isDynamicStageDisciplineType,
 } from "@/lib/disciplines";
 import { getDirectionsHref, hasMapCoordinates } from "@/lib/maps";
+import { manualClubDiscount } from "@/lib/manual-club-discount";
 
 type Competition = {
   id: number;
@@ -28,6 +29,11 @@ type Competition = {
   latitude: number | null;
   longitude: number | null;
   entry_fee: string;
+  club_discount_enabled: boolean;
+  club_discount_scope: "competition" | "discipline";
+  club_discount_amount: string;
+  club_discount_clubs: string;
+  club_discount_catalog_ids: number[];
   organizer_full_name: string;
   organizer_logo: string;
   sponsors: string;
@@ -147,6 +153,10 @@ function formatFee(value: number) {
   return `${value.toFixed(2)} zł`;
 }
 
+function normalizeClubSearch(value: string) {
+  return value.trim().toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/ł/g, "l");
+}
+
 const competitionStatusLabels: Record<string, string> = {
   draft: "Szkic",
   published: "Opublikowane",
@@ -251,6 +261,8 @@ export default function OrganizerCompetitionPage() {
   const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string; full_name: string; address: string; license_number: string}[]>([]);
   const [manualCatalogClubId, setManualCatalogClubId] = useState("");
   const [manualClubSearch, setManualClubSearch] = useState("");
+  const [manualClubSuggestionsOpen, setManualClubSuggestionsOpen] = useState(false);
+  const [activeManualClubIndex, setActiveManualClubIndex] = useState(0);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualFormMessage, setManualFormMessage] = useState("");
   const [manualFormErrors, setManualFormErrors] = useState<ManualFormErrors>({});
@@ -259,6 +271,11 @@ export default function OrganizerCompetitionPage() {
   const [squadDraft, setSquadDraft] = useState<SquadDraftItem[]>([]);
   const [draggingSquadAssignmentId, setDraggingSquadAssignmentId] = useState<number | null>(null);
   const [savingSquadLayout, setSavingSquadLayout] = useState(false);
+  const normalizedManualClubSearch = normalizeClubSearch(manualClubSearch);
+  const matchingManualClubs = normalizedManualClubSearch.length >= 2
+    ? catalogClubs.filter((club) => normalizeClubSearch(`${club.short_name} ${club.full_name} ${club.address || ""}`).includes(normalizedManualClubSearch)).slice(0, 10)
+    : [];
+  const selectedManualClub = catalogClubs.find((club) => String(club.id) === manualCatalogClubId);
 
   const fetchOrganizerCompetition = useCallback(async () => {
     const token = getAccessToken();
@@ -356,6 +373,8 @@ export default function OrganizerCompetitionPage() {
       }, 0);
     }
 
+    total -= manualClubDiscount(competition, manualParticipant.club, manualCatalogClubId, manualDisciplines.length, total);
+
     total += manualDisciplines.reduce((sum, selectedDiscipline) => {
       if (selectedDiscipline.ammo_type !== "club") {
         return sum;
@@ -377,7 +396,7 @@ export default function OrganizerCompetitionPage() {
     }, 0);
 
     return total;
-  }, [competition, manualDisciplines]);
+  }, [competition, manualDisciplines, manualParticipant.club, manualCatalogClubId]);
 
   const squadDisciplines = useMemo(() => {
     if (!competition) {
@@ -554,6 +573,8 @@ export default function OrganizerCompetitionPage() {
   function resetManualParticipantForm() {
     setManualCatalogClubId("");
     setManualClubSearch("");
+    setManualClubSuggestionsOpen(false);
+    setActiveManualClubIndex(0);
     setManualParticipant({
       first_name: "",
       last_name: "",
@@ -592,8 +613,8 @@ export default function OrganizerCompetitionPage() {
       errors.license_number = "Wpisz numer licencji albo Brak.";
     }
 
-    if (!manualParticipant.club.trim()) {
-      errors.club = "Wpisz klub albo Brak.";
+    if (!manualParticipant.club.trim() || (catalogClubs.length > 0 && !manualCatalogClubId)) {
+      errors.club = "Wybierz klub z listy albo Brak klubu.";
     }
 
     if (manualDisciplines.length === 0) {
@@ -1893,21 +1914,65 @@ export default function OrganizerCompetitionPage() {
                             {manualErrorText("license_number")}
                           </label>
 
-                          <label className="space-y-1 md:col-span-2">
-                            <span className="text-sm font-semibold text-gray-700">
+                          <div className="space-y-1 md:col-span-2">
+                            <label htmlFor="manual-club" className="text-sm font-semibold text-gray-700">
                               Klub
-                            </span>
-                            {catalogClubs.length ? <><input value={manualClubSearch} onChange={(event) => setManualClubSearch(event.target.value)} placeholder="Szukaj klubu" className={manualInputClass("club")} /><select value={manualCatalogClubId} onChange={(event) => {
-                              const value = event.target.value;
-                              const selected = catalogClubs.find((item) => String(item.id) === value);
-                              setManualCatalogClubId(value);
-                              updateManualParticipantField("club", value === "none" ? "Brak" : selected?.short_name || "");
-                            }} className={manualInputClass("club")}>
-                              <option value="">Wybierz klub</option><option value="none">Brak</option>
-                              {catalogClubs.filter((item) => String(item.id) === manualCatalogClubId || `${item.short_name} ${item.full_name} ${item.address}`.toLocaleLowerCase("pl").includes(manualClubSearch.toLocaleLowerCase("pl"))).map((item) => <option key={item.id} value={item.id}>{item.short_name} — {item.full_name} • {item.address} • {item.license_number || "brak licencji"}</option>)}
-                            </select></> : <input value={manualParticipant.club} onChange={(event) => updateManualParticipantField("club", event.target.value)} placeholder="Klub albo Brak" className={manualInputClass("club")} />}
+                            </label>
+                            {catalogClubs.length ? <>
+                              <div className="relative">
+                                <input id="manual-club" value={manualClubSearch} placeholder="Wpisz nazwę lub adres klubu"
+                                  autoComplete="off" role="combobox" aria-autocomplete="list" aria-controls="manual-club-suggestions"
+                                  aria-expanded={manualClubSuggestionsOpen && matchingManualClubs.length > 0}
+                                  aria-activedescendant={manualClubSuggestionsOpen && matchingManualClubs[activeManualClubIndex] ? `manual-club-option-${matchingManualClubs[activeManualClubIndex].id}` : undefined}
+                                  aria-invalid={Boolean(manualFormErrors.club)}
+                                  onFocus={() => setManualClubSuggestionsOpen(true)} onBlur={() => setManualClubSuggestionsOpen(false)}
+                                  onChange={(event) => {
+                                    setManualClubSearch(event.target.value);
+                                    setManualCatalogClubId("");
+                                    updateManualParticipantField("club", "");
+                                    setActiveManualClubIndex(0);
+                                    setManualClubSuggestionsOpen(true);
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key === "Escape") setManualClubSuggestionsOpen(false);
+                                    else if (matchingManualClubs.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                                      event.preventDefault();
+                                      setManualClubSuggestionsOpen(true);
+                                      setActiveManualClubIndex((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + matchingManualClubs.length) % matchingManualClubs.length);
+                                    } else if (event.key === "Enter" && manualClubSuggestionsOpen && matchingManualClubs[activeManualClubIndex]) {
+                                      event.preventDefault();
+                                      const club = matchingManualClubs[activeManualClubIndex];
+                                      setManualCatalogClubId(String(club.id));
+                                      setManualClubSearch(club.short_name);
+                                      updateManualParticipantField("club", club.short_name);
+                                      setManualClubSuggestionsOpen(false);
+                                    }
+                                  }} className={manualInputClass("club")} />
+                                {manualClubSuggestionsOpen && matchingManualClubs.length > 0 && <ul id="manual-club-suggestions" role="listbox" className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-green-700 bg-white py-1 text-black shadow-2xl">
+                                  {matchingManualClubs.map((club, index) => <li id={`manual-club-option-${club.id}`} key={club.id} role="option" aria-selected={index === activeManualClubIndex}>
+                                    <button type="button" onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActiveManualClubIndex(index)} onClick={() => {
+                                      setManualCatalogClubId(String(club.id));
+                                      setManualClubSearch(club.short_name);
+                                      updateManualParticipantField("club", club.short_name);
+                                      setManualClubSuggestionsOpen(false);
+                                    }} className={`w-full px-4 py-2 text-left hover:bg-green-100 ${index === activeManualClubIndex ? "bg-green-50" : ""}`}>
+                                      <span className="block font-semibold">{club.short_name}</span>
+                                      <span className="block text-sm text-gray-600">{club.full_name}{club.address ? ` • ${club.address}` : ""}{club.license_number ? ` • ${club.license_number}` : ""}</span>
+                                    </button>
+                                  </li>)}
+                                </ul>}
+                              </div>
+                              {selectedManualClub && <p className="text-sm text-gray-600">{selectedManualClub.full_name}{selectedManualClub.address ? ` • ${selectedManualClub.address}` : ""}</p>}
+                              {manualClubSuggestionsOpen && normalizedManualClubSearch.length >= 2 && !matchingManualClubs.length && <p className="text-sm text-gray-600">Nie znaleziono klubu w katalogu.</p>}
+                              <button type="button" aria-pressed={manualCatalogClubId === "none"} className={`mt-1 rounded-lg border px-3 py-2 text-sm font-semibold ${manualCatalogClubId === "none" ? "border-green-700 bg-green-100 text-green-900" : "border-gray-300 bg-white text-gray-700"}`} onClick={() => {
+                                setManualCatalogClubId("none");
+                                setManualClubSearch("Brak klubu");
+                                updateManualParticipantField("club", "Brak");
+                                setManualClubSuggestionsOpen(false);
+                              }}>Brak klubu</button>
+                            </> : <input id="manual-club" value={manualParticipant.club} onChange={(event) => updateManualParticipantField("club", event.target.value)} placeholder="Klub albo Brak" className={manualInputClass("club")} />}
                             {manualErrorText("club")}
-                          </label>
+                          </div>
                         </div>
 
                         <div className="space-y-3">
