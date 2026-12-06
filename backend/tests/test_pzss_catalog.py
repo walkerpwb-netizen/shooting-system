@@ -99,6 +99,50 @@ class CatalogTests(unittest.TestCase):
             with self.assertRaises(HTTPException):
                 main.admin_activate_user(registered.id, admin=self.admin, db=self.db)
 
+    def test_registration_check_requires_selected_clubs_email_and_detects_verified_account(self):
+        self.upload(self.contents(), True)
+        club = self.db.query(PzssCatalogClub).one()
+        other = PzssCatalogClub(short_name="Inny", full_name="Inny klub", license_number="LK-999/2027", email="inny@example.test", active=True)
+        self.db.add(other)
+        self.db.commit()
+        def check(email):
+            return main.check_pzss_club_registration(main.PzssClubRegistrationCheck(catalog_club_id=club.id, email=email), db=self.db)
+        self.assertEqual(check(""), {"account_status": None, "email_matches": None})
+        self.assertTrue(check(" KLUB@EXAMPLE.TEST ")["email_matches"])
+        self.assertFalse(check("inny@example.test")["email_matches"])
+        self.assertFalse(check("nieznany@example.test")["email_matches"])
+        self.db.add(User(email="konto@example.test", account_type="pzss_club", catalog_club_id=club.id, pzss_club_status="approved"))
+        self.db.commit()
+        self.assertEqual(check("")["account_status"], "approved")
+        data = main.PzssClubRegisterData(catalog_club_id=club.id, license_number=club.license_number, short_name=club.short_name, full_name=club.full_name, email=club.email, password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
+        with patch("main.validate_registration_form_integrity"), self.assertRaises(HTTPException) as error:
+            main.register_pzss_club(data, db=self.db)
+        self.assertIn("Zaloguj się", error.exception.detail)
+
+    def test_club_phone_is_optional_but_invalid_phone_is_rejected(self):
+        self.upload(self.contents(), True)
+        club = self.db.query(PzssCatalogClub).one()
+        base = dict(catalog_club_id=club.id, license_number=club.license_number, short_name=club.short_name, full_name=club.full_name, email=club.email, password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
+        with patch("main.validate_registration_form_integrity"), patch("main.send_activation_email") as send, patch("main.notify_admin_about_registered_user"):
+            with self.assertRaises(HTTPException):
+                main.register_pzss_club(main.PzssClubRegisterData(**base, phone_number="123"), db=self.db)
+            main.register_pzss_club(main.PzssClubRegisterData(**base), db=self.db)
+            self.assertEqual(self.db.query(User).filter_by(email=club.email).one().phone_number, "")
+            self.assertEqual(send.call_args.args[0], club.email)
+
+    def test_expired_unactivated_club_account_does_not_block_registration(self):
+        self.upload(self.contents(), True)
+        club = self.db.query(PzssCatalogClub).one()
+        self.db.add(User(email="stare@example.test", account_type="pzss_club", catalog_club_id=club.id, pzss_club_status="pending", is_active=0, activation_token="old", activation_expires_at="2020-01-01T00:00:00+00:00"))
+        self.db.commit()
+        result = main.check_pzss_club_registration(main.PzssClubRegistrationCheck(catalog_club_id=club.id, email=club.email), db=self.db)
+        self.assertIsNone(result["account_status"])
+        data = main.PzssClubRegisterData(catalog_club_id=club.id, license_number=club.license_number, short_name=club.short_name, full_name=club.full_name, email=club.email, password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
+        with patch("main.validate_registration_form_integrity"), patch("main.send_activation_email"), patch("main.notify_admin_about_registered_user"):
+            main.register_pzss_club(data, db=self.db)
+        self.assertIsNone(self.db.query(User).filter_by(email="stare@example.test").first())
+        self.assertIsNotNone(self.db.query(User).filter_by(email=club.email).first())
+
     def test_invalid_email_is_preserved_and_reported(self):
         result = self.upload(self.contents(email="bledny adres"), True)
         self.assertEqual(result["invalid_email"], ["7,62 Trzcianka"])

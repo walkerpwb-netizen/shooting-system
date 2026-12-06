@@ -303,7 +303,7 @@ class PzssClubRegisterData(BaseModel):
     short_name: str
     full_name: str
     email: str
-    phone_number: str
+    phone_number: str = ""
     password: str
     terms_accepted: bool = False
     privacy_policy_accepted: bool = False
@@ -11178,6 +11178,35 @@ def list_pzss_catalog(db=Depends(get_db)):
     return [catalog_payload(club) for club in db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True).order_by(PzssCatalogClub.short_name).all()]
 
 
+class PzssClubRegistrationCheck(BaseModel):
+    catalog_club_id: int
+    email: str = ""
+
+
+def find_catalog_club_account(db, catalog_club):
+    matches = [User.catalog_club_id == catalog_club.id]
+    if normalize_text(catalog_club.license_number):
+        matches.append(User.pzss_club_license_number == catalog_club.license_number)
+    return db.query(User).filter(User.account_type == PZSS_CLUB_ACCOUNT_TYPE, or_(*matches)).first()
+
+
+@app.post("/pzss-clubs/registration-check")
+def check_pzss_club_registration(data: PzssClubRegistrationCheck, db=Depends(get_db)):
+    club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == data.catalog_club_id, PzssCatalogClub.active == True).first()
+    if not club:
+        raise HTTPException(status_code=404, detail="Wybierz klub z aktualnej listy PZSS")
+    account = find_catalog_club_account(db, club)
+    if account and account.is_active != 1 and account.activation_token:
+        deadline = activation_expires_at_for_user(account)
+        if deadline and deadline <= datetime.now(timezone.utc):
+            account = None
+    email = normalize_text(data.email).casefold()
+    return {
+        "account_status": (account.pzss_club_status or "pending") if account else None,
+        "email_matches": bool(club.email and club.email.strip().casefold() == email) if email else None,
+    }
+
+
 @app.get("/admin/pzss-catalog")
 def admin_pzss_catalog(admin: User = Depends(get_current_admin), db=Depends(get_db)):
     setting = db.query(AppSetting).filter(AppSetting.key == CATALOG_UPDATED_KEY).first()
@@ -12599,6 +12628,7 @@ def register_pzss_club(
     validate_registration_form_integrity(data)
     validate_registration_consents(data)
     delete_expired_activation_accounts(db)
+    db.flush()
 
     email = normalize_text(data.email).lower()
     short_name = normalize_text(data.short_name)
@@ -12609,8 +12639,13 @@ def register_pzss_club(
     catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == data.catalog_club_id, PzssCatalogClub.active == True).with_for_update().first()
     if not catalog_club:
         raise HTTPException(status_code=400, detail="Wybierz klub z aktualnej listy PZSS")
+    duplicate_club = find_catalog_club_account(db, catalog_club)
+    if duplicate_club:
+        if duplicate_club.pzss_club_status == PZSS_CLUB_APPROVED:
+            raise HTTPException(status_code=400, detail="Ten klub ma już zweryfikowane konto. Zaloguj się na istniejące konto.")
+        raise HTTPException(status_code=400, detail="Zgłoszenie dla tego klubu już istnieje. Zaloguj się lub skontaktuj się z administratorem.")
     if not catalog_club.email or catalog_club.email.strip().casefold() != email.casefold():
-        raise HTTPException(status_code=400, detail="Adres e-mail musi być zgodny z adresem klubu na liście PZSS. Jeśli jest nieaktualny, zmień go w PZSS i poczekaj na aktualizację listy w systemie.")
+        raise HTTPException(status_code=400, detail="Adres e-mail nie jest przypisany do wybranego klubu na aktualnej liście PZSS. Uzupełnij lub popraw dane w PZSS i poczekaj na aktualizację listy w systemie.")
     if not normalize_text(catalog_club.license_number) or normalize_text(data.license_number).casefold() != normalize_text(catalog_club.license_number).casefold():
         raise HTTPException(status_code=400, detail="Numer licencji nie zgadza się z aktualną listą PZSS")
     short_name = catalog_club.short_name
@@ -12625,8 +12660,8 @@ def register_pzss_club(
     if not full_name:
         raise HTTPException(status_code=400, detail="Podaj pełną nazwę klubu zgodną z PZSS")
 
-    if not phone_number:
-        raise HTTPException(status_code=400, detail="Podaj poprawny numer telefonu do szybkiej weryfikacji")
+    if data.phone_number.strip() and not phone_number:
+        raise HTTPException(status_code=400, detail="Podaj poprawny numer telefonu lub pozostaw pole puste")
 
     if len(password) < 8:
         raise HTTPException(status_code=400, detail="Hasło musi mieć minimum 8 znaków")
@@ -12639,18 +12674,6 @@ def register_pzss_club(
 
     if existing_user:
         return {"message": "E-mail już istnieje"}
-
-    duplicate_club = (
-        db.query(User)
-        .filter(
-            User.account_type == PZSS_CLUB_ACCOUNT_TYPE,
-            or_(User.catalog_club_id == catalog_club.id, User.pzss_club_license_number == catalog_club.license_number),
-        )
-        .first()
-    )
-
-    if duplicate_club:
-        raise HTTPException(status_code=400, detail="Klub o tej nazwie skróconej jest już zarejestrowany")
 
     activation_token = secrets.token_urlsafe(32)
     new_user = User(

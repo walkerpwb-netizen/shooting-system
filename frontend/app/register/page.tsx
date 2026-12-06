@@ -22,6 +22,11 @@ type VerifiedPzssClub = {
   address?: string;
 };
 
+type ClubRegistrationCheck = {
+  account_status: string | null;
+  email_matches: boolean | null;
+};
+
 const requiredConsents = [
   {
     id: "termsAccepted",
@@ -91,6 +96,7 @@ function RegisterForm() {
   const [catalogClubs, setCatalogClubs] = useState<VerifiedPzssClub[]>([]);
   const [catalogClubId, setCatalogClubId] = useState("");
   const [clubLicense, setClubLicense] = useState("");
+  const [clubRegistrationCheck, setClubRegistrationCheck] = useState<ClubRegistrationCheck | null>(null);
   const [company, setCompany] = useState(EMPTY_REGISTRATION_HONEYPOT);
   const formStartedAtMsRef = useRef(0);
   const [consents, setConsents] = useState<Record<ConsentId, boolean>>({
@@ -110,6 +116,23 @@ function RegisterForm() {
       .catch(() => { if (!cancelled) setCatalogClubs([]); });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (registerType !== "pzss-club" || !catalogClubId) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      fetch(apiUrl("/pzss-clubs/registration-check"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ catalog_club_id: Number(catalogClubId), email: validateEmail(email.trim()) ? email.trim() : "" }),
+      }).then(async (response) => {
+        if (!response.ok) throw new Error("Nie udało się sprawdzić klubu");
+        return response.json() as Promise<ClubRegistrationCheck>;
+      }).then((result) => { if (!cancelled) setClubRegistrationCheck(result); })
+        .catch(() => { if (!cancelled) setClubRegistrationCheck(null); });
+    }, 300);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [registerType, catalogClubId, email]);
 
   useEffect(() => {
     if (!invitedClubId) {
@@ -169,10 +192,10 @@ function RegisterForm() {
     }
   }, []);
 
-  function resetRegistrationTrap() {
+  const resetRegistrationTrap = useCallback(() => {
     setCompany(EMPTY_REGISTRATION_HONEYPOT);
     formStartedAtMsRef.current = Date.now();
-  }
+  }, []);
 
   async function handleRegister() {
     setMessage("");
@@ -194,11 +217,6 @@ function RegisterForm() {
 
     if (registerType === "pzss-club" && !clubFullName.trim()) {
       setMessage("Podaj pełną nazwę klubu zgodną z PZSS");
-      return;
-    }
-
-    if (registerType === "pzss-club" && !clubPhoneNumber.trim()) {
-      setMessage("Podaj numer telefonu do szybkiej weryfikacji klubu");
       return;
     }
 
@@ -280,6 +298,9 @@ function RegisterForm() {
       setClubShortName("");
       setClubFullName("");
       setClubPhoneNumber("");
+      setCatalogClubId("");
+      setClubLicense("");
+      setClubRegistrationCheck(null);
       setConsents({
         termsAccepted: false,
         privacyAccepted: false,
@@ -377,13 +398,17 @@ function RegisterForm() {
               <label htmlFor="catalog-club">Klub PZSS</label>
               <input id="catalog-club" required value={clubShortName} onChange={(event) => {
                 setCatalogClubId("");
+                setClubRegistrationCheck(null);
                 setClubShortName(event.target.value);
                 setClubFullName("");
+                setClubLicense("");
               }} placeholder="Wpisz nazwę skróconą i wybierz klub z listy" className="border border-gray-300 rounded-xl px-4 py-3 text-black" />
-              {!catalogClubId && clubShortName.trim().length >= 2 && <div className="max-h-48 overflow-auto rounded-xl border border-gray-300 bg-white text-black">{catalogClubs.filter((club) => club.short_name.toLocaleLowerCase("pl").includes(clubShortName.toLocaleLowerCase("pl"))).slice(0, 20).map((club) => <button type="button" key={club.id} onClick={() => { setCatalogClubId(String(club.id)); setClubShortName(club.short_name); setClubFullName(club.full_name); }} className="block w-full px-3 py-2 text-left hover:bg-gray-100"><strong>{club.short_name}</strong><span className="block text-sm">{club.full_name} • {club.address || "brak adresu"} • {club.license_number || "brak licencji"}</span></button>)}</div>}
+              {!catalogClubId && clubShortName.trim().length >= 2 && <div className="max-h-48 overflow-auto rounded-xl border border-gray-300 bg-white text-black">{catalogClubs.filter((club) => club.short_name.toLocaleLowerCase("pl").includes(clubShortName.toLocaleLowerCase("pl"))).slice(0, 20).map((club) => <button type="button" key={club.id} onClick={() => { setClubRegistrationCheck(null); setCatalogClubId(String(club.id)); setClubShortName(club.short_name); setClubFullName(club.full_name); }} className="block w-full px-3 py-2 text-left hover:bg-gray-100"><strong>{club.short_name}</strong><span className="block text-sm">{club.full_name} • {club.address || "brak adresu"} • {club.license_number || "brak licencji"}</span></button>)}</div>}
               {catalogClubId && <p className="text-sm text-gray-600">Wybrano: {clubFullName} • {catalogClubs.find((club) => String(club.id) === catalogClubId)?.address || "brak adresu"}</p>}
+              {clubRegistrationCheck?.account_status === "approved" && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">Ten klub ma już zweryfikowane konto. <Link className="underline" href={buildAuthPath("/login", redirectPath)}>Zaloguj się</Link>.</p>}
+              {clubRegistrationCheck?.account_status && clubRegistrationCheck.account_status !== "approved" && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">Zgłoszenie dla tego klubu już istnieje. <Link className="underline" href={buildAuthPath("/login", redirectPath)}>Zaloguj się</Link> lub skontaktuj się z administratorem.</p>}
               <input required value={clubLicense} onChange={(event) => setClubLicense(event.target.value)} placeholder="Numer licencji klubu PZSS" className="border border-gray-300 rounded-xl px-4 py-3 text-black" />
-              <p className="text-sm text-gray-600">Adres e-mail musi być zgodny z adresem klubu na liście PZSS. Nieaktualny adres należy najpierw zmienić w PZSS i poczekać na aktualizację listy w systemie.</p>
+              <p className="text-sm text-gray-600">Adres e-mail musi być zgodny z adresem wybranego klubu na liście PZSS. Jeśli jest nieaktualny lub go brakuje, uzupełnij dane w <a href="https://soz.pzss.org.pl/Clubs" target="_blank" rel="noopener noreferrer" className="font-semibold underline">systemie PZSS</a> i poczekaj na aktualizację listy w naszym systemie.</p>
             </>
           )}
 
@@ -391,18 +416,19 @@ function RegisterForm() {
             type="email"
             required
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => { setEmail(event.target.value); setClubRegistrationCheck(null); }}
             placeholder={isClubRegistration ? "E-mail tak jak w PZSS" : "Adres e-mail"}
             className="border border-gray-300 rounded-xl px-4 py-3 text-black"
           />
 
+          {isClubRegistration && clubRegistrationCheck?.email_matches === false && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Ten adres e-mail nie jest przypisany do wybranego klubu na aktualnej liście PZSS. Uzupełnij lub popraw dane w <a href="https://soz.pzss.org.pl/Clubs" target="_blank" rel="noopener noreferrer" className="font-bold underline">systemie PZSS</a>, a następnie poczekaj na aktualizację listy klubów w naszym systemie.</p>}
+
           {isClubRegistration && (
             <input
               type="tel"
-              required
               value={clubPhoneNumber}
               onChange={(event) => setClubPhoneNumber(event.target.value)}
-              placeholder="Nr telefonu do szybkiej weryfikacji klubu"
+              placeholder="Nr telefonu (opcjonalnie)"
               className="border border-gray-300 rounded-xl px-4 py-3 text-black"
             />
           )}
@@ -491,7 +517,7 @@ function RegisterForm() {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || (isClubRegistration && Boolean(clubRegistrationCheck?.account_status || clubRegistrationCheck?.email_matches === false))}
             className="bg-green-900 text-white py-3 rounded-xl font-semibold hover:bg-green-800 transition disabled:opacity-50"
           >
             {loading ? "Tworzenie konta..." : isClubRegistration ? "Utwórz konto klubu" : "Utwórz konto"}
