@@ -1636,3 +1636,4 @@ class PzssCatalogClub(Base):
     email = Column(String, nullable=False, default="")
     website = Column(String, nullable=False, default="")
     active = Column(Boolean, nullable=False, default=True)
+    is_permanent = Column(Boolean, nullable=False, default=False, server_default="false")

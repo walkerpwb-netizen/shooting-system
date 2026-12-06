@@ -5,9 +5,9 @@ import { apiUrl } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import PzssCatalogReview from "./PzssCatalogReview";
 
-type Club = { id: number; short_name: string; full_name: string; license_number: string; voivodeship: string; address: string; wzss: string; phone: string; email: string; website: string; active: boolean };
+type Club = { id: number; short_name: string; full_name: string; license_number: string; voivodeship: string; address: string; wzss: string; phone: string; email: string; website: string; active: boolean; is_permanent: boolean };
 type Catalog = { updated_at: string | null; overdue: boolean; clubs: Club[] };
-type Preview = { preview_token: string; added: string[]; added_details: (Omit<Club, "id" | "active"> & { row: number })[]; updated: string[]; changed_details: { id: number; short_name: string; license_number: string; changes: { field: string; before: string; after: string }[] }[]; unchanged: string[]; missing: string[]; missing_details: { id: number; short_name: string; license_number: string; address: string }[]; without_email: string[]; invalid_email: string[]; without_license: string[]; skipped_without_license: boolean };
+type Preview = { preview_token: string; added: string[]; added_details: (Omit<Club, "id" | "active" | "is_permanent"> & { row: number })[]; updated: string[]; changed_details: { id: number; short_name: string; license_number: string; changes: { field: string; before: string; after: string }[] }[]; unchanged: string[]; missing: string[]; missing_details: { id: number; short_name: string; license_number: string; address: string }[]; without_email: string[]; invalid_email: string[]; without_license: string[]; skipped_without_license: boolean };
 
 const fieldLabels: Record<string, string> = { short_name: "Nazwa skrócona", full_name: "Nazwa pełna", license_number: "Licencja", voivodeship: "Województwo", address: "Adres", wzss: "WZSS", phone: "Telefon", email: "E-mail", website: "WWW", active: "Status" };
 
@@ -62,6 +62,6 @@ export default function PzssCatalogPanel() {
       <p>Wycofane kluby zachowają dotychczasowe powiązania, ale nie będą dostępne do nowego wyboru.</p><button disabled={busy} onClick={() => void upload(true)} className="rounded bg-green-700 px-4 py-2 disabled:opacity-40">Zatwierdź aktualizację listy</button></div>}
     <PzssCatalogReview clubs={catalog?.clubs || []} />
     <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Szukaj w katalogu" className="rounded border border-zinc-600 bg-zinc-800 px-3 py-2" />
-    <p>Kluby: {shown.length}</p><div className="max-h-[32rem] overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{["Nazwa skrócona", "Nazwa pełna", "Licencja", "Telefon", "E-mail", "Status", "Województwo", "Adres", "WZSS", "WWW"].map((name) => <th className="p-2" key={name}>{name}</th>)}</tr></thead><tbody>{shown.map((club) => <tr key={club.id} className="border-t border-zinc-700">{[club.short_name, club.full_name, club.license_number, club.phone, club.email, club.active ? "aktywny" : "wycofany", club.voivodeship, club.address, club.wzss, club.website].map((value, i) => <td key={i} className="p-2">{value || "—"}</td>)}</tr>)}</tbody></table></div>
+    <p>Kluby: {shown.length}</p><div className="max-h-[32rem] overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{["Nazwa skrócona", "Nazwa pełna", "Licencja", "Telefon", "E-mail", "Status", "Województwo", "Adres", "WZSS", "WWW"].map((name) => <th className="p-2" key={name}>{name}</th>)}</tr></thead><tbody>{shown.map((club) => <tr key={club.id} className="border-t border-zinc-700">{[club.short_name, club.full_name, club.license_number, club.phone, club.email, club.is_permanent ? "aktywny • lokalny" : club.active ? "aktywny" : "wycofany", club.voivodeship, club.address, club.wzss, club.website].map((value, i) => <td key={i} className="p-2">{value || "—"}</td>)}</tr>)}</tbody></table></div>
   </div>;
 }

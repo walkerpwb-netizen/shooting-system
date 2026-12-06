@@ -11170,7 +11170,7 @@ def catalog_license_key(value):
 
 def catalog_payload(club, include_contact=False):
     fields = CATALOG_FIELDS if include_contact else ("short_name", "full_name", "license_number", "voivodeship", "address", "wzss")
-    return {"id": club.id, "active": bool(club.active), **{field: getattr(club, field) or "" for field in fields}}
+    return {"id": club.id, "active": bool(club.active), **({"is_permanent": bool(club.is_permanent)} if include_contact else {}), **{field: getattr(club, field) or "" for field in fields}}
 
 
 @app.get("/pzss-clubs/catalog")
@@ -11271,6 +11271,8 @@ def apply_pzss_catalog_import(incoming, file_fingerprint, omitted, skipped_witho
     by_name = {}
     by_license = {}
     for club in existing:
+        if club.is_permanent:
+            continue
         by_name.setdefault(normalize_search_text(club.short_name).strip(), []).append(club)
         key = catalog_license_key(club.license_number)
         if key:
@@ -11317,7 +11319,7 @@ def apply_pzss_catalog_import(incoming, file_fingerprint, omitted, skipped_witho
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", item.email):
             result["invalid_email"].append(item.short_name)
         assignments.append((item, club))
-    missing_clubs = [c for c in existing if c.active and c.id not in seen]
+    missing_clubs = [c for c in existing if c.active and not c.is_permanent and c.id not in seen]
     result["missing"] = [c.short_name for c in missing_clubs]
     result["missing_details"] = [{"id": c.id, "short_name": c.short_name, "license_number": c.license_number or "", "address": c.address or ""} for c in missing_clubs]
     if apply:
@@ -11330,7 +11332,9 @@ def apply_pzss_catalog_import(incoming, file_fingerprint, omitted, skipped_witho
                 setattr(club, field, getattr(item, field))
             club.active = True
         for club in existing:
-            if club.id not in seen:
+            if club.is_permanent:
+                club.active = True
+            elif club.id not in seen:
                 club.active = False
         db.flush()
         for item, club in assignments:
@@ -11338,7 +11342,8 @@ def apply_pzss_catalog_import(incoming, file_fingerprint, omitted, skipped_witho
             # historic participant snapshots retain the name at registration.
             db.query(User).filter(User.catalog_club_id == club.id).update({User.club: item.short_name}, synchronize_session=False)
             db.query(User).filter(User.catalog_club_id == club.id, User.account_type == PZSS_CLUB_ACCOUNT_TYPE).update({User.pzss_club_short_name: item.short_name, User.pzss_club_full_name: item.full_name, User.pzss_club_license_number: item.license_number}, synchronize_session=False)
-        by_id = {club.id: item.short_name for item, club in assignments}
+        by_id = {club.id: club.short_name for club in existing if club.is_permanent}
+        by_id.update({club.id: item.short_name for item, club in assignments})
         for competition in db.query(Competition).filter(Competition.club_discount_catalog_ids.isnot(None)).all():
             ids = json.loads(competition.club_discount_catalog_ids or "[]")
             if ids and all(club_id in by_id for club_id in ids):

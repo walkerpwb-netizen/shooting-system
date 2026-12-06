@@ -55,6 +55,36 @@ class CatalogTests(unittest.TestCase):
         club, = parse_club_workbook(self.contents())
         self.assertEqual((club.short_name, club.full_name, club.license_number, club.voivodeship, club.address, club.wzss, club.phone, club.email, club.website), ("7,62 Trzcianka", "Pełna nazwa", "LK-1347/2027", "Wielkopolskie", "Trzcianka, Gorzowska 56C", "WZSS Poznań", "123456789", "klub@example.test", "example.test"))
 
+    def test_local_club_remains_available_and_linked_after_catalog_imports(self):
+        local = PzssCatalogClub(short_name="KTSS", full_name="Klub testowy", license_number="LK-TEST", active=True, is_permanent=True)
+        self.db.add(local)
+        self.db.flush()
+        self.db.add(User(email="test@example.test", club="KTSS", catalog_club_id=local.id))
+        self.db.commit()
+        local_id = local.id
+        for pdf_mode in (False, True):
+            incoming = parse_club_workbook(self.contents())
+            preview = main.apply_pzss_catalog_import(incoming, "test", [], pdf_mode, False, "", self.db)
+            self.assertNotIn("KTSS", preview["missing"])
+            main.apply_pzss_catalog_import(incoming, "test", [], pdf_mode, True, preview["preview_token"], self.db)
+            self.db.expire_all()
+            self.assertTrue(self.db.get(PzssCatalogClub, local_id).active)
+            self.assertEqual(self.db.query(User).filter_by(email="test@example.test").one().catalog_club_id, local_id)
+            self.assertIn(local_id, [club["id"] for club in main.list_pzss_catalog(db=self.db)])
+
+    def test_external_club_with_same_name_does_not_overwrite_local_club(self):
+        local = PzssCatalogClub(short_name="KTSS", full_name="Klub testowy", license_number="LK-TEST", active=True, is_permanent=True)
+        self.db.add(local)
+        self.db.commit()
+        local_id = local.id
+        preview = self.upload(self.contents(name="KTSS"), False)
+        self.assertEqual(preview["added"], ["KTSS"])
+        self.upload(self.contents(name="KTSS"), True)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(PzssCatalogClub, local_id).full_name, "Klub testowy")
+        self.assertTrue(self.db.get(PzssCatalogClub, local_id).active)
+        self.assertEqual(self.db.query(PzssCatalogClub).filter_by(short_name="KTSS").count(), 2)
+
     def test_preview_is_read_only_and_update_preserves_identity(self):
         self.assertEqual(self.upload(self.contents(), False)["added"], ["7,62 Trzcianka"])
         self.assertEqual(self.db.query(PzssCatalogClub).count(), 0)
