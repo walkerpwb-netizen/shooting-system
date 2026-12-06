@@ -186,6 +186,26 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(member.club_membership_status, "confirmed")
         self.assertIsNone(member.catalog_club_id)
 
+    def test_review_can_mark_only_selected_users_as_having_no_club(self):
+        users = [User(email="one@example.test", club="Stary wpis", no_club=0, license_club_code="LK-123", club_membership_status="pending"), User(email="two@example.test", club="Stary wpis", no_club=0)]
+        self.db.add_all(users)
+        self.db.commit()
+        count = resolve_group(self.db, source_name="Stary wpis", no_club=True, expected_count=1, user_ids=[users[0].id])
+        self.assertEqual(count, 1)
+        self.assertEqual((users[0].club, users[0].no_club, users[0].catalog_club_id, users[0].license_club_code, users[0].club_membership_status), ("", 1, None, "", None))
+        self.assertEqual((users[1].club, users[1].no_club), ("Stary wpis", 0))
+        self.assertEqual(sum(group["count"] for group in unresolved_groups(self.db)), 1)
+
+    def test_no_club_rejects_conflicting_selection_and_existing_membership(self):
+        user = User(email="member@example.test", club="Stary wpis", no_club=0, verified_club_id=42, club_membership_status="confirmed")
+        self.db.add(user)
+        self.db.commit()
+        with self.assertRaises(ValueError):
+            resolve_group(self.db, source_name=user.club, no_club=True, catalog_club_id=1, user_ids=[user.id])
+        with self.assertRaises(ValueError):
+            resolve_group(self.db, source_name=user.club, no_club=True, user_ids=[user.id])
+        self.assertEqual((user.club, user.no_club, user.club_membership_status), ("Stary wpis", 0, "confirmed"))
+
     def test_same_license_base_twice_is_rejected(self):
         contents = workbook([["Klub 1", "LK-1/2026"], ["Pełna 1"], ["Klub 2", "LK-1/2027"], ["Pełna 2"]])
         with self.assertRaises(ValueError):

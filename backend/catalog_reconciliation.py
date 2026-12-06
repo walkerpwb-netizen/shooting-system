@@ -98,10 +98,14 @@ def unresolved_club_accounts(db):
     return sorted(result, key=lambda item: key(item["name"]))
 
 
-def resolve_group(db, *, source_name, catalog_club_id, expected_count=None, user_ids=None):
-    club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == catalog_club_id, PzssCatalogClub.active.is_(True)).first()
-    if not club:
-        raise ValueError("Wybrany klub nie jest dostępny na liście PZSS")
+def resolve_group(db, *, source_name, catalog_club_id=None, no_club=False, expected_count=None, user_ids=None):
+    if no_club == (catalog_club_id is not None):
+        raise ValueError("Wybierz klub albo brak klubu")
+    club = None
+    if not no_club:
+        club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == catalog_club_id, PzssCatalogClub.active.is_(True)).first()
+        if not club:
+            raise ValueError("Wybrany klub nie jest dostępny na liście PZSS")
     source_key = key(source_name)
     if not source_key:
         raise ValueError("Brak nazwy do dopasowania")
@@ -113,10 +117,18 @@ def resolve_group(db, *, source_name, catalog_club_id, expected_count=None, user
     for user in selected:
         if user.verified_club_id:
             verified = db.get(User, user.verified_club_id)
-            if not verified or verified.catalog_club_id != club.id:
+            if no_club or not verified or verified.catalog_club_id != club.id:
                 raise ValueError("Istniejące członkostwo wymaga osobnego sprawdzenia")
     for user in selected:
-        user.catalog_club_id = club.id
-        user.club = club.short_name
+        if no_club:
+            user.catalog_club_id = None
+            user.club = ""
+            user.no_club = 1
+            user.verified_club_id = None
+            user.club_membership_status = None
+            user.license_club_code = ""
+        else:
+            user.catalog_club_id = club.id
+            user.club = club.short_name
     db.flush()
     return len(selected)

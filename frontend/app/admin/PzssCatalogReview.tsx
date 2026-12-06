@@ -25,15 +25,17 @@ export default function PzssCatalogReview({ clubs }: { clubs: Club[] }) {
   }, []);
   useEffect(() => { void Promise.resolve().then(load).catch((error: Error) => setMessage(error.message)); }, [load]);
   async function resolve(group: Group) {
-    const id = Number(selection[group.name]);
+    const choice = selection[group.name];
+    const noClub = choice === "no-club";
+    const id = noClub ? null : Number(choice);
     const ids = selectedUsers[group.name] || [];
-    if (!id || !ids.length) return;
+    if ((!noClub && !id) || !ids.length) return;
     setBusy(group.name); setMessage("");
     try {
-      const response = await fetch(apiUrl("/admin/pzss-catalog/resolve"), { method: "POST", headers: { Authorization: `Bearer ${getAccessToken()}`, "Content-Type": "application/json" }, body: JSON.stringify({ source_name: group.name, catalog_club_id: id, expected_count: ids.length, user_ids: ids }) });
+      const response = await fetch(apiUrl("/admin/pzss-catalog/resolve"), { method: "POST", headers: { Authorization: `Bearer ${getAccessToken()}`, "Content-Type": "application/json" }, body: JSON.stringify({ source_name: group.name, catalog_club_id: id, no_club: noClub, expected_count: ids.length, user_ids: ids }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Nie udało się powiązać kont.");
-      setMessage(`Powiązano kont: ${result.updated}.`);
+      setMessage(noClub ? `Ustawiono brak klubu dla kont: ${result.updated}.` : `Powiązano kont: ${result.updated}.`);
       setSelectedUsers((old) => ({ ...old, [group.name]: [] }));
       await load();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Błąd połączenia."); }
@@ -55,9 +57,10 @@ export default function PzssCatalogReview({ clubs }: { clubs: Club[] }) {
         <div className="space-y-1">{group.users.map((user) => <label key={user.id} className="flex items-center gap-2"><input type="checkbox" checked={(selectedUsers[group.name] || []).includes(user.id)} onChange={(event) => setSelectedUsers((old) => ({ ...old, [group.name]: event.target.checked ? [...(old[group.name] || []), user.id] : (old[group.name] || []).filter((id) => id !== user.id) }))} />{user.name || "Bez imienia i nazwiska"} • {user.email} • ID {user.id}</label>)}</div>
         <div className="flex flex-wrap gap-2"><input value={searches[group.name] || ""} onChange={(event) => { setSearches((old) => ({ ...old, [group.name]: event.target.value })); setSelection((old) => ({ ...old, [group.name]: "" })); }} placeholder="Szukaj innego klubu" className="rounded border border-zinc-600 bg-zinc-800 px-3 py-2" /><select aria-label={`Klub dla ${group.name}`} value={selection[group.name] || ""} onChange={(event) => setSelection((old) => ({ ...old, [group.name]: event.target.value }))} className="max-w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2">
           <option value="">Wybierz właściwy klub</option>
+          <option value="no-club">Brak klubu</option>
           {suggested.length > 0 && <optgroup label="Podpowiedzi">{suggested.map((club) => <option key={club.id} value={club.id}>{club.short_name} — {club.full_name} • {club.address} • {club.license_number || "brak licencji"}</option>)}</optgroup>}
           <optgroup label="Pozostałe kluby">{rest.map((club) => <option key={club.id} value={club.id}>{club.short_name} — {club.full_name} • {club.address} • {club.license_number || "brak licencji"}</option>)}</optgroup>
-        </select><button type="button" disabled={!selection[group.name] || !(selectedUsers[group.name] || []).length || Boolean(busy)} onClick={() => void resolve(group)} className="rounded bg-green-700 px-3 py-2 disabled:opacity-40">Powiąż zaznaczone ({(selectedUsers[group.name] || []).length})</button></div>
+        </select><button type="button" disabled={!selection[group.name] || !(selectedUsers[group.name] || []).length || Boolean(busy)} onClick={() => void resolve(group)} className="rounded bg-green-700 px-3 py-2 disabled:opacity-40">{selection[group.name] === "no-club" ? "Ustaw brak klubu" : "Powiąż zaznaczone"} ({(selectedUsers[group.name] || []).length})</button></div>
       </div>;
     })}
   </section>;
