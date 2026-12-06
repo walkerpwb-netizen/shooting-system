@@ -35,8 +35,8 @@ export default function PublicProfileSettings() {
     <p className="mt-3">Zdecyduj, co opublikować. Dane kontaktowe konta nie są wyświetlane. Wskaż wyłącznie wydarzenia, których jesteś organizatorem; nowe wydarzenia również wymagają zaznaczenia.</p>
     {message && <p role="status" className="mt-4">{message}</p>}
     {data && <form onSubmit={save} className="mt-6 space-y-5">
-      <label className="block">Publiczna nazwa<input className="mt-2 block w-full rounded border p-2 text-black" maxLength={200} value={data.name} onChange={(e) => setData({ ...data, name: e.target.value })} /></label>
-      <label className="block">Publiczny opis<textarea className="mt-2 block min-h-36 w-full rounded border p-2 text-black" maxLength={4000} value={data.description} onChange={(e) => setData({ ...data, description: e.target.value })} /></label>
+      <label className="block">Publiczna nazwa<input className="mt-2 block w-full rounded border border-zinc-300 bg-white p-2 text-zinc-950 dark:border-zinc-600 dark:bg-zinc-800 dark:text-white" maxLength={200} value={data.name} onChange={(e) => setData({ ...data, name: e.target.value })} /></label>
+      <label className="block">Publiczny opis<textarea className="mt-2 block min-h-36 w-full rounded border border-zinc-300 bg-white p-2 text-zinc-950 dark:border-zinc-600 dark:bg-zinc-800 dark:text-white" maxLength={4000} value={data.description} onChange={(e) => setData({ ...data, description: e.target.value })} /></label>
       <fieldset><legend className="font-bold">Wydarzenia organizowane przez ten podmiot</legend>
         <p className="my-2 text-sm">Zaznaczone szkice i anulowane wydarzenia nie będą widoczne publicznie.</p>
         {data.events.map((e) => <label key={e.id} className="my-2 flex gap-2"><input type="checkbox" checked={e.selected} onChange={(change) => setData({ ...data, events: data.events.map((item) => item.id === e.id ? { ...item, selected: change.target.checked } : item) })} />{e.date} — {e.name} ({e.event_type === "training" ? "szkolenie" : "zawody"}, {e.status})</label>)}
