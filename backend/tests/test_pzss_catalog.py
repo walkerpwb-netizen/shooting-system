@@ -1,0 +1,118 @@
+import asyncio
+from io import BytesIO
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from fastapi import HTTPException, UploadFile
+from openpyxl import Workbook
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from database import Base
+from models import PzssCatalogClub, User, Competition
+from pzss_catalog_import import parse_club_workbook
+
+bootstrap = create_engine("sqlite://")
+Base.metadata.create_all(bootstrap)
+with patch("database.SessionLocal", sessionmaker(bind=bootstrap)):
+    import main
+bootstrap.dispose()
+
+
+def workbook(rows):
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["Nazwa skrócona", "licencje", "adres", "wzss", "tel.", "Email", "www"])
+    for row in rows:
+        sheet.append(row)
+    output = BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine, autoflush=False)()
+        self.admin = User(email="admin@example.test", role="admin")
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def contents(self, name="7,62 Trzcianka", license_number="LK-1347/2027", email="klub@example.test"):
+        return workbook([[name, license_number, "Wielkopolskie", "WZSS Poznań", "123456789", email, "example.test"], ["Pełna nazwa", None, "Trzcianka, Gorzowska 56C"]])
+
+    def upload(self, contents, apply):
+        def invoke(apply, token=""):
+            return asyncio.run(main.import_pzss_catalog(UploadFile(file=BytesIO(contents), filename="kluby.xlsx"), apply=apply, preview_token=token, admin=self.admin, db=self.db))
+        if apply:
+            return invoke(True, invoke(False)["preview_token"])
+        return invoke(False)
+
+    def test_parser_preserves_all_fields(self):
+        club, = parse_club_workbook(self.contents())
+        self.assertEqual((club.short_name, club.full_name, club.license_number, club.voivodeship, club.address, club.wzss, club.phone, club.email, club.website), ("7,62 Trzcianka", "Pełna nazwa", "LK-1347/2027", "Wielkopolskie", "Trzcianka, Gorzowska 56C", "WZSS Poznań", "123456789", "klub@example.test", "example.test"))
+
+    def test_preview_is_read_only_and_update_preserves_identity(self):
+        self.assertEqual(self.upload(self.contents(), False)["added"], ["7,62 Trzcianka"])
+        self.assertEqual(self.db.query(PzssCatalogClub).count(), 0)
+        self.upload(self.contents(), True)
+        club = self.db.query(PzssCatalogClub).one()
+        user = User(email="member@example.test", club=club.short_name, catalog_club_id=club.id)
+        self.db.add(user)
+        self.db.commit()
+        ident = club.id
+        self.upload(self.contents(name="Nowa nazwa", license_number="LK-1347/2028"), True)
+        self.db.expire_all()
+        self.assertEqual(self.db.query(PzssCatalogClub).one().id, ident)
+        self.assertEqual(self.db.query(User).one().club, "Nowa nazwa")
+
+    def test_import_rejects_preview_after_file_or_catalog_changes(self):
+        first = self.contents()
+        preview = self.upload(first, False)
+        changed = self.contents(name="Inny klub")
+        with self.assertRaises(HTTPException) as error:
+            asyncio.run(main.import_pzss_catalog(UploadFile(file=BytesIO(changed), filename="kluby.xlsx"), apply=True, preview_token=preview["preview_token"], admin=self.admin, db=self.db))
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.db.query(PzssCatalogClub).count(), 0)
+
+    def test_missing_address_blocks_club_registration(self):
+        self.upload(self.contents(email=""), True)
+        club = self.db.query(PzssCatalogClub).one()
+        data = main.PzssClubRegisterData(catalog_club_id=club.id, license_number=club.license_number, short_name=club.short_name, full_name=club.full_name, email="other@example.test", phone_number="123456789", password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
+        with patch("main.validate_registration_form_integrity"), self.assertRaises(HTTPException):
+            main.register_pzss_club(data, db=self.db)
+
+    def test_registration_requires_matching_email_and_license(self):
+        self.upload(self.contents(), True)
+        club = self.db.query(PzssCatalogClub).one()
+        base = dict(catalog_club_id=club.id, license_number=club.license_number, short_name=club.short_name, full_name=club.full_name, email=club.email, phone_number="123456789", password="Password1", terms_accepted=True, privacy_policy_accepted=True, results_publication_accepted=True)
+        with patch("main.validate_registration_form_integrity"), patch("main.send_activation_email") as send, patch("main.notify_admin_about_registered_user"):
+            for field, value in (("email", "wrong@example.test"), ("license_number", "LK-1347/2026")):
+                with self.subTest(field=field), self.assertRaises(HTTPException):
+                    main.register_pzss_club(main.PzssClubRegisterData(**{**base, field: value}), db=self.db)
+            main.register_pzss_club(main.PzssClubRegisterData(**base), db=self.db)
+            self.assertEqual(send.call_args.args[0], club.email)
+            registered = self.db.query(User).filter_by(email=club.email).one()
+            with self.assertRaises(HTTPException):
+                main.admin_activate_user(registered.id, admin=self.admin, db=self.db)
+
+    def test_invalid_email_is_preserved_and_reported(self):
+        result = self.upload(self.contents(email="bledny adres"), True)
+        self.assertEqual(result["invalid_email"], ["7,62 Trzcianka"])
+        self.assertEqual(self.db.query(PzssCatalogClub).one().email, "bledny adres")
+
+    def test_discount_uses_stable_identity_with_comma_in_name(self):
+        self.upload(self.contents(), True)
+        club = self.db.query(PzssCatalogClub).one()
+        data = SimpleNamespace(club_discount_enabled=True, club_discount_amount="10", club_discount_scope="competition", club_discount_clubs="", club_discount_catalog_ids=[club.id])
+        config = main.normalize_competition_club_discount(data, self.db)
+        event = Competition(**config)
+        self.assertTrue(main.configured_club_discount_applies(event, "Nowa nazwa", club.id))
+        self.assertFalse(main.configured_club_discount_applies(event, club.short_name, None))
+
+    def test_same_license_base_twice_is_rejected(self):
+        contents = workbook([["Klub 1", "LK-1/2026"], ["Pełna 1"], ["Klub 2", "LK-1/2027"], ["Pełna 2"]])
+        with self.assertRaises(ValueError):
+            parse_club_workbook(contents)

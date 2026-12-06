@@ -87,6 +87,9 @@ function RegisterForm() {
   const [clubShortName, setClubShortName] = useState("");
   const [clubFullName, setClubFullName] = useState("");
   const [clubPhoneNumber, setClubPhoneNumber] = useState("");
+  const [catalogClubs, setCatalogClubs] = useState<VerifiedPzssClub[]>([]);
+  const [catalogClubId, setCatalogClubId] = useState("");
+  const [clubLicense, setClubLicense] = useState("");
   const [company, setCompany] = useState(EMPTY_REGISTRATION_HONEYPOT);
   const formStartedAtMsRef = useRef(0);
   const [consents, setConsents] = useState<Record<ConsentId, boolean>>({
@@ -97,6 +100,15 @@ function RegisterForm() {
   const [showConsentErrors, setShowConsentErrors] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(apiUrl("/pzss-clubs/catalog"), { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : [])
+      .then((clubs: VerifiedPzssClub[]) => { if (!cancelled) setCatalogClubs(clubs); })
+      .catch(() => { if (!cancelled) setCatalogClubs([]); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     if (!invitedClubId) {
@@ -169,6 +181,11 @@ function RegisterForm() {
       return;
     }
 
+    if (registerType === "pzss-club" && (!catalogClubId || !clubLicense.trim())) {
+      setMessage("Wybierz klub z listy i podaj numer licencji PZSS");
+      return;
+    }
+
     if (registerType === "pzss-club" && !clubShortName.trim()) {
       setMessage("Podaj nazwę skróconą klubu zgodną z PZSS");
       return;
@@ -212,6 +229,8 @@ function RegisterForm() {
           },
           body: JSON.stringify(registerType === "pzss-club"
             ? {
+                catalog_club_id: Number(catalogClubId),
+                license_number: clubLicense.trim(),
                 short_name: clubShortName.trim(),
                 full_name: clubFullName.trim(),
                 email,
@@ -354,21 +373,17 @@ function RegisterForm() {
 
           {isClubRegistration && (
             <>
-              <input
-                required
-                value={clubShortName}
-                onChange={(event) => setClubShortName(event.target.value)}
-                placeholder="Nazwa skrócona tak jak w PZSS"
-                className="border border-gray-300 rounded-xl px-4 py-3 text-black"
-              />
-
-              <input
-                required
-                value={clubFullName}
-                onChange={(event) => setClubFullName(event.target.value)}
-                placeholder="Nazwa pełna tak jak w PZSS"
-                className="border border-gray-300 rounded-xl px-4 py-3 text-black"
-              />
+              <label htmlFor="catalog-club">Klub PZSS</label>
+              <input id="catalog-club" list="catalog-club-options" required value={clubShortName} onChange={(event) => {
+                const value = event.target.value;
+                const selected = catalogClubs.find((club) => club.short_name === value);
+                setCatalogClubId(selected ? String(selected.id) : "");
+                setClubShortName(value);
+                setClubFullName(selected?.full_name || "");
+              }} placeholder="Wpisz nazwę skróconą i wybierz klub z listy" className="border border-gray-300 rounded-xl px-4 py-3 text-black" />
+              <datalist id="catalog-club-options">{catalogClubs.map((club) => <option key={club.id} value={club.short_name}>{club.full_name}</option>)}</datalist>
+              <input required value={clubLicense} onChange={(event) => setClubLicense(event.target.value)} placeholder="Numer licencji klubu PZSS" className="border border-gray-300 rounded-xl px-4 py-3 text-black" />
+              <p className="text-sm text-gray-600">Adres e-mail musi być zgodny z adresem klubu na liście PZSS. Nieaktualny adres należy najpierw zmienić w PZSS i poczekać na aktualizację listy w systemie.</p>
             </>
           )}
 

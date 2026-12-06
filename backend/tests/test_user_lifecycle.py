@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from database import Base
-from models import User
+from models import PzssCatalogClub, User
 
 
 # main runs legacy backfills on import; isolate those from the configured DB too.
@@ -46,8 +46,12 @@ class UserLifecycleTests(unittest.TestCase):
             "form_started_at_ms": int(datetime.now(timezone.utc).timestamp() * 1000) - 10000,
         }
         if club:
+            catalog = PzssCatalogClub(short_name="Klub testowy", full_name="Klub testowy PZSS", license_number="LK-1/2026", email=data["email"])
+            self.db.add(catalog)
+            self.db.commit()
             form = main.PzssClubRegisterData(
-                **data, short_name="Klub testowy", full_name="Klub testowy PZSS",
+                **data, catalog_club_id=catalog.id, license_number=catalog.license_number,
+                short_name="Klub testowy", full_name="Klub testowy PZSS",
                 phone_number="123456789",
             )
             register = main.register_pzss_club

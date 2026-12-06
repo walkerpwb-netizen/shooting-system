@@ -71,6 +71,7 @@ type Training = {
   club_discount_scope?: "competition" | "discipline";
   club_discount_amount?: string;
   club_discount_clubs?: string;
+  club_discount_catalog_ids?: number[];
   participants: Participant[];
   disciplines: Discipline[];
 };
@@ -328,6 +329,7 @@ export default async function TrainingPage({
           clubDiscountScope={training.club_discount_scope === "discipline" ? "discipline" : "competition"}
           clubDiscountAmount={training.club_discount_amount || ""}
           clubDiscountClubs={training.club_discount_clubs || training.organizer_full_name || ""}
+          clubDiscountCatalogIds={training.club_discount_catalog_ids || []}
           competitionEntryFee={training.entry_fee || ""}
           participantLimit={training.participant_limit || null}
           registrationDeadline={training.registration_deadline || null}

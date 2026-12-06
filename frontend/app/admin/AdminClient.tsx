@@ -15,6 +15,7 @@ import { normalizeWebsiteUrl, openMapOnMac } from "@/lib/directoryLinks";
 import QrCodeScanner from "@/components/QrCodeScanner";
 import TargetPhotoScanner from "@/zdjęcie tarczy/TargetPhotoScanner";
 import PzssClubRejectionDialog from "./PzssClubRejectionDialog";
+import PzssCatalogPanel from "./PzssCatalogPanel";
 import PaymentsPanel from "./PaymentsPanel";
 import AutopaySettingsPanel from "./AutopaySettingsPanel";
 import ShopsPanel from "./ShopsPanel";
@@ -3846,6 +3847,7 @@ export default function AdminClient({
           </section>
         ) : activeTab === "pzss-clubs" ? (
           <section className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-x-auto">
+            <PzssCatalogPanel />
             <div className="min-w-[1460px]">
               <div className="grid grid-cols-[1fr_1.35fr_1fr_0.9fr_0.95fr_0.95fr_1fr_1.45fr] gap-4 px-5 py-4 text-sm font-bold text-gray-400 border-b border-zinc-800">
                 <p>Nazwa skrócona</p>

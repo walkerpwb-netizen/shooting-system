@@ -63,6 +63,7 @@ type ProfileState = {
   profile: {
     email: string;
     club: string;
+    catalogClubId: number | null;
   };
   loaded: boolean;
 };
@@ -81,6 +82,7 @@ type JoinCompetitionPanelProps = {
   clubDiscountScope: "competition" | "discipline";
   clubDiscountAmount: string;
   clubDiscountClubs: string;
+  clubDiscountCatalogIds: number[];
   registrationDeadline: string | null;
   initialParticipants: Participant[];
   disciplines: Discipline[];
@@ -100,6 +102,7 @@ export default function JoinCompetitionPanel({
   clubDiscountScope,
   clubDiscountAmount,
   clubDiscountClubs,
+  clubDiscountCatalogIds,
   registrationDeadline,
   initialParticipants,
   disciplines,
@@ -122,6 +125,7 @@ export default function JoinCompetitionPanel({
     profile: {
       email: "",
       club: "",
+      catalogClubId: null,
     },
     loaded: false,
   });
@@ -157,6 +161,7 @@ export default function JoinCompetitionPanel({
     : {
         email: "",
         club: "",
+        catalogClubId: null,
       };
   const profileLoaded = !hasStoredSession
     || (profileState.authSnapshot === authSnapshot && profileState.loaded);
@@ -189,9 +194,10 @@ export default function JoinCompetitionPanel({
     let active = true;
 
     async function loadMyProfile() {
-      const profile = {
+      const profile: ProfileState["profile"] = {
         email: "",
         club: "",
+        catalogClubId: null,
       };
 
       try {
@@ -204,6 +210,7 @@ export default function JoinCompetitionPanel({
         const data = await response.json();
         profile.email = data.email || storedUserEmail;
         profile.club = data.club || "";
+        profile.catalogClubId = data.catalog_club_id || null;
       } catch (error) {
         console.error(error);
       } finally {
@@ -323,10 +330,14 @@ export default function JoinCompetitionPanel({
   }
 
   function configuredClubDiscountClubNames() {
-    const clubNames = clubDiscountClubs
-      .split(",")
-      .map((clubName) => clubName.trim())
-      .filter(Boolean);
+    let parsedNames: string[];
+    try {
+      const parsed: unknown = JSON.parse(clubDiscountClubs);
+      parsedNames = Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+    } catch {
+      parsedNames = clubDiscountClubs.split(",");
+    }
+    const clubNames = parsedNames.map((clubName) => clubName.trim()).filter(Boolean);
 
     return clubNames.length > 0
       ? clubNames
@@ -340,6 +351,9 @@ export default function JoinCompetitionPanel({
       return "";
     }
 
+    if (clubDiscountCatalogIds.length) {
+      return currentUserProfile.catalogClubId && clubDiscountCatalogIds.includes(currentUserProfile.catalogClubId) ? currentUserProfile.club : "";
+    }
     const profileClub = normalizeDiscountText(currentProfileClub());
 
     if (!profileClub) {

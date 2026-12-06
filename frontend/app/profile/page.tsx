@@ -25,6 +25,7 @@ import {
 
 type VerifiedPzssClub = {
   id: number;
+  catalog_club_id?: number | null;
   short_name: string;
   full_name: string;
   license_number: string;
@@ -57,6 +58,7 @@ type UserProfile = {
   pzss_club_full_name: string;
   pzss_club_license_number: string;
   pzss_club_status: string;
+  catalog_club_id: number | null;
   verified_club_id: number | null;
   club_membership_status: string;
   profile_complete: boolean;
@@ -623,6 +625,8 @@ export default function ProfilePage() {
   const [club, setClub] = useState("");
   const [noClub, setNoClub] = useState(false);
   const [verifiedClubId, setVerifiedClubId] = useState("");
+  const [catalogClubId, setCatalogClubId] = useState("");
+  const [catalogClubs, setCatalogClubs] = useState<VerifiedPzssClub[]>([]);
   const [verifiedClubs, setVerifiedClubs] = useState<VerifiedPzssClub[]>([]);
   const [clubSuggestionsOpen, setClubSuggestionsOpen] = useState(false);
   const [voivodeship, setVoivodeship] = useState("");
@@ -667,7 +671,7 @@ export default function ProfilePage() {
 
     async function loadProfile() {
       try {
-        const [profileResponse, profileSettingsResponse, verifiedClubsResponse] = await Promise.all([
+        const [profileResponse, profileSettingsResponse, verifiedClubsResponse, catalogResponse] = await Promise.all([
           fetch(
             apiUrl("/me"),
             {
@@ -688,6 +692,7 @@ export default function ProfilePage() {
               cache: "no-store",
             }
           ),
+          fetch(apiUrl("/pzss-clubs/catalog"), { cache: "no-store" }),
         ]);
 
         if (!profileResponse.ok) {
@@ -703,7 +708,10 @@ export default function ProfilePage() {
           ? await verifiedClubsResponse.json()
           : [];
 
+        const catalogData: VerifiedPzssClub[] = catalogResponse.ok ? await catalogResponse.json() : [];
+
         if (!ignore) {
+          setCatalogClubs(catalogData);
           applyProfileSettings({
             label_color: settingsData.label_color || defaultProfileSettings.label_color,
             value_color: settingsData.value_color || defaultProfileSettings.value_color,
@@ -722,6 +730,7 @@ export default function ProfilePage() {
           setClub(data.club || "");
           setNoClub(Boolean(data.no_club));
           setVerifiedClubId(data.verified_club_id ? String(data.verified_club_id) : "");
+          setCatalogClubId(data.catalog_club_id ? String(data.catalog_club_id) : "");
           setVoivodeship(data.voivodeship || "");
           setBirthDate(data.birth_date || "");
           setPhoneNumber(data.phone_number || "");
@@ -741,6 +750,7 @@ export default function ProfilePage() {
           if (invitedClub && data.account_type !== "pzss_club") {
             setClub(invitedClub.short_name);
             setVerifiedClubId(String(invitedClub.id));
+            setCatalogClubId(invitedClub.catalog_club_id ? String(invitedClub.catalog_club_id) : "");
             setLicenseClubCode(invitedClub.license_number || data.license_club_code || "");
             setNoClub(false);
             setClubSuggestionsOpen(false);
@@ -1103,6 +1113,7 @@ export default function ProfilePage() {
             club: noClub ? "" : club.trim(),
             no_club: noClub,
             verified_club_id: noClub || !verifiedClubId ? null : Number(verifiedClubId),
+            catalog_club_id: noClub || !catalogClubId ? null : Number(catalogClubId),
             voivodeship,
             birth_date: normalizedBirthDate,
             phone_number: normalizedPhoneNumber,
@@ -1153,6 +1164,7 @@ export default function ProfilePage() {
     setLicenseNumber(licenseData.licenseNumber);
     setLicenseUuid(licenseData.licenseUuid);
     setClub(licenseData.club);
+    setCatalogClubId("");
     setVerifiedClubId("");
     setLicenseClubCode(licenseData.licenseClubCode);
     setNoLicense(false);
@@ -1373,13 +1385,8 @@ export default function ProfilePage() {
     : "neutral";
   const clubFieldTone = requiredFieldTone(noClub || Boolean(club.trim()));
   const normalizedClubQuery = normalizeClubSearch(club);
-  const matchingVerifiedClubs = normalizedClubQuery.length >= 2
-    ? verifiedClubs
-        .filter((verifiedClub) => (
-          normalizeClubSearch(verifiedClub.short_name).startsWith(normalizedClubQuery)
-          || normalizeClubSearch(verifiedClub.full_name).startsWith(normalizedClubQuery)
-        ))
-        .slice(0, 10)
+  const matchingCatalogClubs = normalizedClubQuery.length >= 2
+    ? catalogClubs.filter((item) => normalizeClubSearch(item.short_name).includes(normalizedClubQuery) || normalizeClubSearch(item.full_name).includes(normalizedClubQuery)).slice(0, 10)
     : [];
   const licenseFieldTone = requiredFieldTone(noLicense || Boolean(licenseNumber.trim()));
   const organizerNameFieldTone = requiredFieldTone(Boolean(organizerName.trim()));
@@ -1631,6 +1638,7 @@ export default function ProfilePage() {
                       value={club}
                       onChange={(event) => {
                         setClub(event.target.value);
+                        setCatalogClubId("");
                         setVerifiedClubId("");
                         setClubSuggestionsOpen(true);
                       }}
@@ -1640,39 +1648,41 @@ export default function ProfilePage() {
                       disabled={noClub}
                       role="combobox"
                       aria-autocomplete="list"
-                      aria-expanded={clubSuggestionsOpen && matchingVerifiedClubs.length > 0}
+                      aria-expanded={clubSuggestionsOpen && matchingCatalogClubs.length > 0}
                       aria-controls="verified-club-suggestions"
                       className={fieldClassNameFor(clubFieldTone)}
                     />
 
-                    {clubSuggestionsOpen && matchingVerifiedClubs.length > 0 && (
+                    {clubSuggestionsOpen && matchingCatalogClubs.length > 0 && (
                       <ul
                         id="verified-club-suggestions"
                         role="listbox"
                         className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-green-700 bg-white py-1 text-black shadow-2xl dark:bg-zinc-900 dark:text-white"
                       >
-                        {matchingVerifiedClubs.map((verifiedClub) => (
-                          <li key={verifiedClub.id} role="option" aria-selected={String(verifiedClub.id) === verifiedClubId}>
+                        {matchingCatalogClubs.map((catalogClub) => (
+                          <li key={catalogClub.id} role="option" aria-selected={String(catalogClub.id) === catalogClubId}>
                             <button
                               type="button"
                               onMouseDown={(event) => event.preventDefault()}
                               onClick={() => {
-                                setVerifiedClubId(String(verifiedClub.id));
-                                setClub(verifiedClub.short_name);
-                                setLicenseClubCode(verifiedClub.license_number || licenseClubCode);
+                                setCatalogClubId(String(catalogClub.id));
+                                const linked = verifiedClubs.find((item) => item.catalog_club_id === catalogClub.id || (!item.catalog_club_id && item.id === profile?.verified_club_id && normalizeClubSearch(item.short_name) === normalizeClubSearch(catalogClub.short_name)));
+                                setVerifiedClubId(linked ? String(linked.id) : "");
+                                setClub(catalogClub.short_name);
+                                setLicenseClubCode(catalogClub.license_number || licenseClubCode);
                                 setNoClub(false);
                                 setClubSuggestionsOpen(false);
                               }}
                               className="w-full px-4 py-3 text-left transition hover:bg-green-100 focus:bg-green-100 focus:outline-none dark:hover:bg-green-950 dark:focus:bg-green-950"
                             >
-                              <span className="block font-bold">{verifiedClub.short_name}</span>
-                              {verifiedClub.full_name && verifiedClub.full_name !== verifiedClub.short_name && (
+                              <span className="block font-bold">{catalogClub.short_name}</span>
+                              {catalogClub.full_name && catalogClub.full_name !== catalogClub.short_name && (
                                 <span className="mt-1 block text-sm text-gray-600 dark:text-gray-300">
-                                  {verifiedClub.full_name}
+                                  {catalogClub.full_name}
                                 </span>
                               )}
                               <span className="mt-1 block text-xs font-semibold text-green-700 dark:text-green-300">
-                                Zweryfikowany klub
+                                Klub z listy PZSS
                               </span>
                             </button>
                           </li>
@@ -1689,6 +1699,7 @@ export default function ProfilePage() {
 
                         if (event.target.checked) {
                           setClub("");
+                          setCatalogClubId("");
                           setVerifiedClubId("");
                           setClubSuggestionsOpen(false);
                         }

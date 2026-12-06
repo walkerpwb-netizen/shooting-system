@@ -248,6 +248,7 @@ export default function OrganizerCompetitionPage() {
     club: "",
   });
   const [manualDisciplines, setManualDisciplines] = useState<ManualDisciplineSelection[]>([]);
+  const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string}[]>([]);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualFormMessage, setManualFormMessage] = useState("");
   const [manualFormErrors, setManualFormErrors] = useState<ManualFormErrors>({});
@@ -538,6 +539,15 @@ export default function OrganizerCompetitionPage() {
       )
     );
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(apiUrl("/pzss-clubs/catalog"), { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : [])
+      .then((clubs) => { if (!cancelled) setCatalogClubs(clubs); })
+      .catch(() => { if (!cancelled) setCatalogClubs([]); });
+    return () => { cancelled = true; };
+  }, []);
 
   function resetManualParticipantForm() {
     setManualParticipant({
@@ -1883,11 +1893,13 @@ export default function OrganizerCompetitionPage() {
                               Klub
                             </span>
                             <input
+                              list="manual-club-options"
                               value={manualParticipant.club}
                               onChange={(event) => updateManualParticipantField("club", event.target.value)}
                               placeholder="Klub albo Brak"
                               className={manualInputClass("club")}
                             />
+                            <datalist id="manual-club-options">{catalogClubs.map((club) => <option key={club.id} value={club.short_name} />)}</datalist>
                             {manualErrorText("club")}
                           </label>
                         </div>

@@ -238,6 +238,8 @@ class User(Base):
         index=True,
     )
 
+    catalog_club_id = Column(Integer, ForeignKey("pzss_catalog_clubs.id"), nullable=True, index=True)
+
     club_membership_status = Column(
         String,
         nullable=True,
@@ -988,6 +990,7 @@ class Competition(Base):
         Text,
         nullable=True,
     )
+    club_discount_catalog_ids = Column(Text, nullable=True)
 
     event_type = Column(
         String,
@@ -1158,6 +1161,7 @@ class CompetitionParticipant(Base):
         String,
         nullable=True,
     )
+    catalog_club_id = Column(Integer, ForeignKey("pzss_catalog_clubs.id"), nullable=True)
 
     birth_date = Column(
         String,
@@ -1609,3 +1613,19 @@ class RankingEntry(Base):
         String,
         nullable=False,
     )
+
+
+class PzssCatalogClub(Base):
+    __tablename__ = "pzss_catalog_clubs"
+
+    id = Column(Integer, primary_key=True)
+    short_name = Column(String, nullable=False)
+    full_name = Column(String, nullable=False)
+    license_number = Column(String, nullable=False)
+    voivodeship = Column(String, nullable=False, default="")
+    address = Column(String, nullable=False, default="")
+    wzss = Column(String, nullable=False, default="")
+    phone = Column(String, nullable=False, default="")
+    email = Column(String, nullable=False, default="")
+    website = Column(String, nullable=False, default="")
+    active = Column(Boolean, nullable=False, default=True)

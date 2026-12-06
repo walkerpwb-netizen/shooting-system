@@ -14,6 +14,7 @@ from database import SessionLocal
 from event_logos import materialize_event_logo
 from result_store import save_discipline_result
 from results_excel import build_results_workbook
+from pzss_catalog_import import parse_club_workbook
 from config import settings
 from premium_payments import build_premium_router, seller_details
 from payment_reports import build_payments_router
@@ -38,6 +39,7 @@ from mailer import (
 from models import (
     AdDailyStat,
     AppSetting,
+    PzssCatalogClub,
     PushPreference,
     PushSubscription,
     ShootingRange,
@@ -293,6 +295,8 @@ class RegisterData(BaseModel):
 
 
 class PzssClubRegisterData(BaseModel):
+    catalog_club_id: Optional[int] = None
+    license_number: str = ""
     short_name: str
     full_name: str
     email: str
@@ -414,6 +418,7 @@ class CompetitionData(BaseModel):
     club_discount_scope: str = "competition"
     club_discount_amount: str = ""
     club_discount_clubs: str = ""
+    club_discount_catalog_ids: list[int] = []
 
 
 COMPETITION_EVENT_TYPE = "competition"
@@ -612,6 +617,7 @@ except AttributeError:
 
 
 class ProfileData(BaseModel):
+    catalog_club_id: Optional[int] = None
     first_name: str
     last_name: str
     license_number: str = ""
@@ -2849,6 +2855,7 @@ def public_user(user: User, *, premium_orders=None):
         "pzss_club_full_name": getattr(user, "pzss_club_full_name", "") or "",
         "pzss_club_license_number": getattr(user, "pzss_club_license_number", "") or "",
         "pzss_club_status": getattr(user, "pzss_club_status", "") or "",
+        "catalog_club_id": getattr(user, "catalog_club_id", None),
         "verified_club_id": getattr(user, "verified_club_id", None),
         "club_membership_status": getattr(user, "club_membership_status", "") or "",
         "status": "online" if is_user_online(user) else "offline",
@@ -5460,6 +5467,13 @@ def normalize_club_discount_scope(value: str):
 
 
 def normalize_club_discount_clubs(value: str):
+    if (value or "").lstrip().startswith("["):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, list) and all(isinstance(v, str) for v in parsed):
+                return json.dumps([normalize_text(v) for v in parsed if normalize_text(v)], ensure_ascii=False)
+        except ValueError:
+            pass
     names: list[str] = []
     seen = set()
 
@@ -5487,17 +5501,27 @@ def competition_discount_club_names(competition: Competition):
     return normalize_text(getattr(competition, "organizer_full_name", "") or "")
 
 
-def normalize_competition_club_discount(data: CompetitionData):
+def normalize_competition_club_discount(data: CompetitionData, db=None):
     if not data.club_discount_enabled:
         return {
             "club_discount_enabled": 0,
             "club_discount_scope": CLUB_DISCOUNT_SCOPE_COMPETITION,
             "club_discount_amount": "",
             "club_discount_clubs": "",
+            "club_discount_catalog_ids": "[]",
         }
 
     amount = parse_price(data.club_discount_amount)
     discount_clubs = normalize_club_discount_clubs(data.club_discount_clubs)
+    ids = list(dict.fromkeys(data.club_discount_catalog_ids))
+    if ids:
+        if db is None:
+            raise HTTPException(400, "Nie można sprawdzić klubów")
+        clubs = db.query(PzssCatalogClub).filter(PzssCatalogClub.id.in_(ids), PzssCatalogClub.active == True).all()
+        if len(clubs) != len(ids):
+            raise HTTPException(400, "Wybrany klub nie istnieje na aktualnej liście PZSS")
+        names_by_id = {club.id: club.short_name for club in clubs}
+        discount_clubs = json.dumps([names_by_id[club_id] for club_id in ids], ensure_ascii=False)
 
     if amount <= 0:
         raise HTTPException(
@@ -5505,6 +5529,8 @@ def normalize_competition_club_discount(data: CompetitionData):
             detail="Podaj kwotę zniżki klubowej większą od 0"
         )
 
+    if db is not None and not ids and db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first():
+        raise HTTPException(status_code=400, detail="Wybierz kluby objęte zniżką z listy PZSS")
     if not discount_clubs:
         raise HTTPException(
             status_code=400,
@@ -5516,6 +5542,7 @@ def normalize_competition_club_discount(data: CompetitionData):
         "club_discount_scope": normalize_club_discount_scope(data.club_discount_scope),
         "club_discount_amount": format_money(amount),
         "club_discount_clubs": discount_clubs,
+        "club_discount_catalog_ids": json.dumps(ids),
     }
 
 
@@ -5527,6 +5554,7 @@ def competition_club_discount_payload(competition: Competition):
 
     return {
         "club_discount_enabled": discount_enabled,
+        "club_discount_catalog_ids": json.loads(getattr(competition, "club_discount_catalog_ids", None) or "[]"),
         "club_discount_scope": normalize_club_discount_scope(
             getattr(competition, "club_discount_scope", "") or ""
         ),
@@ -5562,21 +5590,28 @@ def poronin_club_discipline_discount(
     return min(discount, base_fee)
 
 
-def configured_club_discount_applies(competition: Competition, shooter_club: str):
+def configured_club_discount_applies(competition: Competition, shooter_club: str, shooter_catalog_club_id=None):
     if not getattr(competition, "club_discount_enabled", 0):
         return False
 
+    ids = json.loads(getattr(competition, "club_discount_catalog_ids", None) or "[]")
+    if ids:
+        return shooter_catalog_club_id is not None and shooter_catalog_club_id in ids
     shooter_club_key = normalize_search_text(shooter_club).strip()
 
     if not shooter_club_key:
         return False
 
     discount_clubs = competition_discount_club_names(competition)
-
+    try:
+        names = json.loads(discount_clubs) if discount_clubs.lstrip().startswith("[") else discount_clubs.split(",")
+        if not isinstance(names, list):
+            names = discount_clubs.split(",")
+    except ValueError:
+        names = discount_clubs.split(",")
     return any(
         shooter_club_key == normalize_search_text(club_name).strip()
-        for club_name in discount_clubs.split(",")
-        if club_name.strip()
+        for club_name in names if isinstance(club_name, str) and club_name.strip()
     )
 
 
@@ -5585,8 +5620,9 @@ def configured_club_discount(
     shooter_club: str,
     selected_disciplines,
     base_fee: Decimal,
+    shooter_catalog_club_id=None,
 ):
-    if not configured_club_discount_applies(competition, shooter_club):
+    if not configured_club_discount_applies(competition, shooter_club, shooter_catalog_club_id):
         return Decimal("0")
 
     amount = parse_price(getattr(competition, "club_discount_amount", "") or "")
@@ -5610,12 +5646,14 @@ def competition_club_discount(
     shooter_club: str,
     selected_disciplines,
     base_fee: Decimal,
+    shooter_catalog_club_id=None,
 ):
     configured_discount = configured_club_discount(
         competition,
         shooter_club,
         selected_disciplines,
         base_fee,
+        shooter_catalog_club_id,
     )
 
     if configured_discount > 0:
@@ -5634,6 +5672,7 @@ def calculate_total_fee_from_selection(
     selected_disciplines,
     disciplines_by_id,
     shooter_club: str = "",
+    shooter_catalog_club_id=None,
 ):
     if not selected_disciplines:
         if is_training_event(competition):
@@ -5657,6 +5696,7 @@ def calculate_total_fee_from_selection(
         shooter_club,
         selected_disciplines,
         base_fee,
+        shooter_catalog_club_id,
     )
     ammo_fee = Decimal("0")
 
@@ -5714,12 +5754,17 @@ def calculate_participant_total_fee(participant: CompetitionParticipant, db):
         .first()
     )
     participant_club = participant.club or (participant_user.club if participant_user else "") or ""
+    participant_catalog_id = getattr(participant, "catalog_club_id", None)
+    if (participant_catalog_id is None and participant_user
+            and normalize_search_text(participant_club).strip() == normalize_search_text(participant_user.club or "").strip()):
+        participant_catalog_id = participant_user.catalog_club_id
 
     return calculate_total_fee_from_selection(
         competition,
         participant_disciplines,
         disciplines_by_id,
         participant_club,
+        participant_catalog_id,
     )
 
 
@@ -8474,6 +8519,7 @@ COMPETITION_COPY_FIELDS = [
     "club_discount_scope",
     "club_discount_amount",
     "club_discount_clubs",
+    "club_discount_catalog_ids",
 ]
 
 
@@ -10995,6 +11041,7 @@ def public_pzss_club(user: User):
 
     return {
         "id": user.id,
+        "catalog_club_id": getattr(user, "catalog_club_id", None),
         "email": user.email,
         "short_name": getattr(user, "pzss_club_short_name", "") or "",
         "full_name": getattr(user, "pzss_club_full_name", "") or "",
@@ -11092,6 +11139,114 @@ def competition_owner_user(competition: Competition, db):
     )
 
 
+CATALOG_UPDATED_KEY = "pzss_catalog_updated_at"
+CATALOG_FIELDS = ("short_name", "full_name", "license_number", "voivodeship", "address", "wzss", "phone", "email", "website")
+
+
+def catalog_license_key(value):
+    return normalize_text(value).casefold().split("/", 1)[0]
+
+
+def catalog_payload(club, include_contact=False):
+    fields = CATALOG_FIELDS if include_contact else ("short_name", "full_name", "license_number", "voivodeship", "address", "wzss")
+    return {"id": club.id, "active": bool(club.active), **{field: getattr(club, field) or "" for field in fields}}
+
+
+@app.get("/pzss-clubs/catalog")
+def list_pzss_catalog(db=Depends(get_db)):
+    return [catalog_payload(club) for club in db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True).order_by(PzssCatalogClub.short_name).all()]
+
+
+@app.get("/admin/pzss-catalog")
+def admin_pzss_catalog(admin: User = Depends(get_current_admin), db=Depends(get_db)):
+    setting = db.query(AppSetting).filter(AppSetting.key == CATALOG_UPDATED_KEY).first()
+    clubs = db.query(PzssCatalogClub).order_by(PzssCatalogClub.short_name).all()
+    updated_at = setting.value if setting else None
+    try:
+        overdue = not updated_at or datetime.now(timezone.utc) - datetime.fromisoformat(updated_at) >= timedelta(days=30)
+    except (ValueError, TypeError):
+        overdue = True
+    return {"updated_at": updated_at, "overdue": overdue, "clubs": [catalog_payload(c, True) for c in clubs]}
+
+
+@app.post("/admin/pzss-catalog/import")
+async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(False), preview_token: str = Form(""), admin: User = Depends(get_current_admin), db=Depends(get_db)):
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(400, "Wybierz plik XLSX")
+    contents = await file.read(5 * 1024 * 1024 + 1)
+    if len(contents) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Plik przekracza 5 MB")
+    try:
+        from zipfile import ZipFile
+        with ZipFile(BytesIO(contents)) as archive:
+            if sum(info.file_size for info in archive.infolist()) > 30 * 1024 * 1024:
+                raise ValueError("Plik XLSX jest zbyt duży po rozpakowaniu")
+        incoming = parse_club_workbook(contents)
+    except Exception as exc:
+        raise HTTPException(400, str(exc) if isinstance(exc, ValueError) else "Nie można odczytać pliku XLSX") from exc
+    if apply and db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(845932610)"))
+    existing = db.query(PzssCatalogClub).order_by(PzssCatalogClub.id).all()
+    preview_state = {"file": hashlib.sha256(contents).hexdigest(), "existing": [catalog_payload(club, True) for club in existing]}
+    expected_token = hashlib.sha256(json.dumps(preview_state, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if apply and preview_token != expected_token:
+        raise HTTPException(409, "Lista lub plik zmieniły się od podglądu. Sprawdź plik ponownie.")
+    by_name = {normalize_text(c.short_name).casefold(): c for c in existing}
+    by_license = {}
+    for club in existing:
+        by_license.setdefault(catalog_license_key(club.license_number), []).append(club)
+    seen = set()
+    result = {"preview_token": expected_token, "added": [], "updated": [], "unchanged": [], "missing": [], "without_email": [], "invalid_email": []}
+    assignments = []
+    for item in incoming:
+        named = by_name.get(normalize_text(item.short_name).casefold())
+        license_matches = by_license.get(catalog_license_key(item.license_number), [])
+        if (len(license_matches) > 1 or (named and license_matches and named.id != license_matches[0].id)
+                or (named and catalog_license_key(named.license_number) != catalog_license_key(item.license_number))):
+            raise HTTPException(400, f"Wiersz {item.row}: niejednoznaczne dopasowanie klubu")
+        if not named and license_matches and normalize_search_text(license_matches[0].full_name).strip() != normalize_search_text(item.full_name).strip():
+            raise HTTPException(400, f"Wiersz {item.row}: numer licencji pasuje do klubu o innej pełnej nazwie; wymagane sprawdzenie")
+        club = named or (license_matches[0] if license_matches else None)
+        if club and club.id in seen:
+            raise HTTPException(400, f"Wiersz {item.row}: kilka pozycji wskazuje ten sam klub")
+        if club:
+            seen.add(club.id)
+        changed = not club or not club.active or any((getattr(club, f) or "") != getattr(item, f) for f in CATALOG_FIELDS)
+        result["added" if not club else "updated" if changed else "unchanged"].append(item.short_name)
+        if not item.email:
+            result["without_email"].append(item.short_name)
+        elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", item.email):
+            result["invalid_email"].append(item.short_name)
+        assignments.append((item, club))
+    result["missing"] = [c.short_name for c in existing if c.active and c.id not in seen]
+    if apply:
+        for index, (item, club) in enumerate(assignments):
+            if club is None:
+                club = PzssCatalogClub()
+                db.add(club)
+                assignments[index] = (item, club)
+            for field in CATALOG_FIELDS:
+                setattr(club, field, getattr(item, field))
+            club.active = True
+        for club in existing:
+            if club.id not in seen:
+                club.active = False
+        db.flush()
+        for item, club in assignments:
+            # Keep current profiles and the labels of selected discounts in sync;
+            # historic participant snapshots retain the name at registration.
+            db.query(User).filter(User.catalog_club_id == club.id).update({User.club: item.short_name}, synchronize_session=False)
+            db.query(User).filter(User.catalog_club_id == club.id, User.account_type == PZSS_CLUB_ACCOUNT_TYPE).update({User.pzss_club_short_name: item.short_name, User.pzss_club_full_name: item.full_name, User.pzss_club_license_number: item.license_number}, synchronize_session=False)
+        by_id = {club.id: item.short_name for item, club in assignments}
+        for competition in db.query(Competition).filter(Competition.club_discount_catalog_ids.isnot(None)).all():
+            ids = json.loads(competition.club_discount_catalog_ids or "[]")
+            if ids and all(club_id in by_id for club_id in ids):
+                competition.club_discount_clubs = json.dumps([by_id[club_id] for club_id in ids], ensure_ascii=False)
+        set_setting_value(CATALOG_UPDATED_KEY, utc_now_iso(), db)
+        db.commit()
+    return result
+
+
 @app.get("/pzss-clubs/verified")
 def get_verified_pzss_clubs(db=Depends(get_db)):
     clubs = (
@@ -11146,6 +11301,11 @@ def admin_update_pzss_club(
 
     if getattr(club, "pzss_club_status", "") == PZSS_CLUB_APPROVED and not license_number:
         raise HTTPException(status_code=400, detail="Podaj numer licencji klubowej PZSS")
+
+    if club.catalog_club_id:
+        catalog = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == club.catalog_club_id).first()
+        if not catalog or (short_name, full_name, license_number) != (catalog.short_name, catalog.full_name, catalog.license_number):
+            raise HTTPException(status_code=400, detail="Nazwy i numer licencji muszą być zgodne z listą PZSS. Zaktualizuj listę z pliku XLSX.")
 
     organizer_name = short_name or full_name
     organizer_name_key = validate_pzss_club_unique_fields(
@@ -11237,6 +11397,10 @@ def admin_approve_pzss_club(
             status_code=400,
             detail="Klub PZSS musi najpierw aktywować konto linkiem z e-maila"
         )
+
+    catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == club.catalog_club_id, PzssCatalogClub.active == True).first()
+    if not catalog_club or not catalog_club.email or catalog_club.email.strip().casefold() != (club.email or "").strip().casefold() or normalize_text(catalog_club.license_number).casefold() != license_number.casefold():
+        raise HTTPException(status_code=400, detail="Dane konta lub licencja nie zgadzają się z aktualną listą PZSS")
 
     duplicate_license = (
         db.query(User)
@@ -11624,6 +11788,8 @@ def admin_activate_user(
             detail="Użytkownik nie istnieje"
         )
 
+    if is_pzss_club_account(target_user):
+        raise HTTPException(status_code=400, detail="Konto klubu musi zostać aktywowane linkiem wysłanym na adres e-mail z listy PZSS")
     mark_user_activated(target_user)
     db.commit()
     db.refresh(target_user)
@@ -12347,6 +12513,16 @@ def register_pzss_club(
     phone_number = normalize_optional_phone_number(data.phone_number)
     password = data.password or ""
 
+    catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == data.catalog_club_id, PzssCatalogClub.active == True).with_for_update().first()
+    if not catalog_club:
+        raise HTTPException(status_code=400, detail="Wybierz klub z aktualnej listy PZSS")
+    if not catalog_club.email or catalog_club.email.strip().casefold() != email.casefold():
+        raise HTTPException(status_code=400, detail="Adres e-mail musi być zgodny z adresem klubu na liście PZSS. Jeśli jest nieaktualny, zmień go w PZSS i poczekaj na aktualizację listy w systemie.")
+    if normalize_text(data.license_number).casefold() != normalize_text(catalog_club.license_number).casefold():
+        raise HTTPException(status_code=400, detail="Numer licencji nie zgadza się z aktualną listą PZSS")
+    short_name = catalog_club.short_name
+    full_name = catalog_club.full_name
+
     if not email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
         raise HTTPException(status_code=400, detail="Podaj poprawny adres e-mail")
 
@@ -12375,7 +12551,7 @@ def register_pzss_club(
         db.query(User)
         .filter(
             User.account_type == PZSS_CLUB_ACCOUNT_TYPE,
-            func.lower(User.pzss_club_short_name) == short_name.lower(),
+            or_(User.catalog_club_id == catalog_club.id, func.lower(User.pzss_club_short_name) == short_name.lower()),
         )
         .first()
     )
@@ -12395,6 +12571,8 @@ def register_pzss_club(
         activation_expires_at=new_activation_expires_at(),
         premium_until=premium_end_of_year_iso(),
         account_type=PZSS_CLUB_ACCOUNT_TYPE,
+        catalog_club_id=catalog_club.id,
+        pzss_club_license_number=catalog_club.license_number,
         pzss_club_short_name=short_name,
         pzss_club_full_name=full_name,
         pzss_club_status=PZSS_CLUB_PENDING,
@@ -12453,6 +12631,10 @@ def activate_account(
             detail="Nieprawidłowy link aktywacyjny"
         )
 
+    if is_pzss_club_account(user):
+        club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == user.catalog_club_id, PzssCatalogClub.active == True).first()
+        if not club or not club.email or club.email.strip().casefold() != (user.email or "").strip().casefold():
+            raise HTTPException(status_code=400, detail="Adres konta nie jest zgodny z aktualną listą PZSS")
     mark_user_activated(user)
     db.commit()
 
@@ -12787,7 +12969,7 @@ def create_competition(
         if is_approved_pzss_club(organizer)
         else bool(data.requires_licensed_judge)
     )
-    club_discount = normalize_competition_club_discount(data)
+    club_discount = normalize_competition_club_discount(data, db)
 
     for logo in (data.organizer_logo, data.sponsor_logo):
         if logo.startswith("data:"):
@@ -13705,6 +13887,14 @@ def organizer_add_manual_participant(
             detail="Uzupełnij imię, nazwisko, datę urodzenia, licencję albo Brak oraz klub albo Brak"
         )
 
+    selected_catalog_club = None
+    if club.casefold() != "brak":
+        selected_catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, func.lower(PzssCatalogClub.short_name) == club.lower()).first()
+        if db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first() and not selected_catalog_club:
+            raise HTTPException(status_code=400, detail="Wybierz klub z listy PZSS albo wpisz Brak")
+        if selected_catalog_club:
+            club = selected_catalog_club.short_name
+
     if not data.disciplines:
         raise HTTPException(
             status_code=400,
@@ -13769,6 +13959,7 @@ def organizer_add_manual_participant(
         birth_date=birth_date,
         license_number=license_number,
         club=club,
+        catalog_club_id=selected_catalog_club.id if selected_catalog_club else None,
         entry_type="shooter",
         is_head_judge=0,
         total_fee=calculate_total_fee_from_selection(
@@ -13776,6 +13967,7 @@ def organizer_add_manual_participant(
             data.disciplines,
             disciplines_by_id,
             club,
+            selected_catalog_club.id if selected_catalog_club else None,
         ),
         checked_in=1,
         checked_in_at=now,
@@ -15902,6 +16094,7 @@ def join_competition(
             data.disciplines,
             disciplines_by_id,
             user.club or "",
+            user.catalog_club_id,
         )
 
         (
@@ -15920,12 +16113,15 @@ def join_competition(
                 data.disciplines,
                 disciplines_by_id,
                 user.club or "",
+                user.catalog_club_id,
             ),
         )
 
         db.add(participant)
         db.commit()
         db.refresh(participant)
+
+    participant.catalog_club_id = user.catalog_club_id
 
     for selected_discipline in data.disciplines:
         division, power_factor = normalize_participant_dynamic_fields(
@@ -16829,6 +17025,17 @@ def update_me(
         )
 
     selected_verified_club = None
+    selected_catalog_club = None
+    catalog_id = data.catalog_club_id
+    if not catalog_id and not no_club and club == (db_user.club or ""):
+        catalog_id = db_user.catalog_club_id
+    if not no_club and catalog_id:
+        selected_catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.id == catalog_id).first()
+        if not selected_catalog_club or (not selected_catalog_club.active and db_user.catalog_club_id != selected_catalog_club.id):
+            raise HTTPException(status_code=400, detail="Wybrany klub nie istnieje na aktualnej liście PZSS")
+        club = selected_catalog_club.short_name
+    elif not no_club and db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first() and club != (db_user.club or ""):
+        raise HTTPException(status_code=400, detail="Wybierz klub z listy PZSS")
 
     if not no_club and data.verified_club_id:
         selected_verified_club = (
@@ -16848,7 +17055,15 @@ def update_me(
                 detail="Wybrany zweryfikowany klub PZSS nie istnieje"
             )
 
-        club = pzss_club_display_name(selected_verified_club)
+        legacy_membership_matches = (selected_verified_club.catalog_club_id is None
+                                     and db_user.verified_club_id == selected_verified_club.id
+                                     and normalize_search_text(pzss_club_display_name(selected_verified_club)).strip() == normalize_search_text(club).strip())
+        if selected_catalog_club and selected_verified_club.catalog_club_id != selected_catalog_club.id and not legacy_membership_matches:
+            raise HTTPException(status_code=400, detail="Wybrane kluby nie są zgodne")
+        if not selected_catalog_club and selected_verified_club.id != db_user.verified_club_id and db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first():
+            raise HTTPException(status_code=400, detail="Wybierz klub z aktualnej listy PZSS")
+        if not selected_catalog_club:
+            club = pzss_club_display_name(selected_verified_club)
         license_club_code = getattr(selected_verified_club, "pzss_club_license_number", "") or license_club_code
 
     if not no_club and not club:
@@ -16948,6 +17163,7 @@ def update_me(
     next_verified_club_id = None if no_club else (selected_verified_club.id if selected_verified_club else None)
 
     db_user.club = "" if no_club else club
+    db_user.catalog_club_id = None if no_club else (selected_catalog_club.id if selected_catalog_club else None)
     db_user.no_club = 1 if no_club else 0
     db_user.verified_club_id = next_verified_club_id
 
@@ -17146,11 +17362,12 @@ def update_competition(
         if is_approved_pzss_club(organizer) or data.requires_licensed_judge
         else 0
     )
-    club_discount = normalize_competition_club_discount(data)
+    club_discount = normalize_competition_club_discount(data, db)
     competition.club_discount_enabled = club_discount["club_discount_enabled"]
     competition.club_discount_scope = club_discount["club_discount_scope"]
     competition.club_discount_amount = club_discount["club_discount_amount"]
     competition.club_discount_clubs = club_discount["club_discount_clubs"]
+    competition.club_discount_catalog_ids = club_discount["club_discount_catalog_ids"]
 
     db.commit()
 

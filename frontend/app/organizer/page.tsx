@@ -46,6 +46,7 @@ type Competition = {
   club_discount_scope: "competition" | "discipline";
   club_discount_amount: string;
   club_discount_clubs: string;
+  club_discount_catalog_ids?: number[];
   status: string;
   disciplines_count: number;
   shooters_count: number;
@@ -649,6 +650,9 @@ function OrganizerContent() {
   const [clubDiscountScope, setClubDiscountScope] = useState<"competition" | "discipline">("competition");
   const [clubDiscountAmount, setClubDiscountAmount] = useState("");
   const [clubDiscountClubs, setClubDiscountClubs] = useState("");
+  const [catalogClubs, setCatalogClubs] = useState<{id: number; short_name: string; full_name: string}[]>([]);
+  const [clubDiscountIds, setClubDiscountIds] = useState<number[]>([]);
+  const [clubDiscountSearch, setClubDiscountSearch] = useState("");
   const [message, setMessage] = useState("");
   const [premiumPublicationDialog, setPremiumPublicationDialog] = useState("");
   const [disciplines, setDisciplines] = useState<Discipline[]>([]);
@@ -689,6 +693,14 @@ function OrganizerContent() {
     getAuthSnapshot,
     () => ""
   );
+  useEffect(() => {
+    let cancelled = false;
+    fetch(apiUrl("/pzss-clubs/catalog"), { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : [])
+      .then((clubs) => { if (!cancelled) setCatalogClubs(clubs); })
+      .catch(() => { if (!cancelled) setCatalogClubs([]); });
+    return () => { cancelled = true; };
+  }, []);
   const [, , rolesSnapshot, , accountType, pzssClubStatus] = authSnapshot.split("|");
   const isAdminUser = rolesSnapshot
     .split(",")
@@ -791,6 +803,7 @@ function OrganizerContent() {
     setClubDiscountScope("competition");
     setClubDiscountAmount("");
     setClubDiscountClubs("");
+    setClubDiscountIds([]);
     setDisciplines([]);
     setEditingCompetitionId(null);
     setEditingCompetitionStatus("");
@@ -985,6 +998,7 @@ function OrganizerContent() {
     );
     setClubDiscountAmount(competitionDetails.club_discount_amount || "");
     setClubDiscountClubs(competitionDetails.club_discount_clubs || "");
+    setClubDiscountIds(competitionDetails.club_discount_catalog_ids || []);
     setParticipantLimit(
       competitionDetails.participant_limit
         ? String(competitionDetails.participant_limit)
@@ -1759,7 +1773,7 @@ function OrganizerContent() {
       return "competition-club-discount-amount";
     }
 
-    if (!isTrainingForm && clubDiscountEnabled && !hasText(clubDiscountClubs)) {
+    if (!isTrainingForm && clubDiscountEnabled && (catalogClubs.length ? !clubDiscountIds.length : !hasText(clubDiscountClubs))) {
       return "competition-club-discount-clubs";
     }
 
@@ -1929,6 +1943,7 @@ function OrganizerContent() {
               : requiresLicensedJudge,
             club_discount_enabled: !isTrainingForm && clubDiscountEnabled,
             club_discount_scope: clubDiscountScope,
+            club_discount_catalog_ids: !isTrainingForm && clubDiscountEnabled ? clubDiscountIds : [],
             club_discount_amount: !isTrainingForm && clubDiscountEnabled
               ? clubDiscountAmount
               : "",
@@ -2566,6 +2581,7 @@ function OrganizerContent() {
                         setClubDiscountScope("competition");
                         setClubDiscountAmount("");
                         setClubDiscountClubs("");
+                        setClubDiscountIds([]);
                       }
                     }}
                     className="mt-1 h-5 w-5"
@@ -2573,27 +2589,22 @@ function OrganizerContent() {
                   <span>
                     <span className="block">Zniżka klubowa dla wybranych klubów</span>
                     <span className="mt-1 block text-sm font-normal text-gray-400">
-                      Wpisz nazwę klubu lub kilka klubów po przecinku, dla których system naliczy zniżkę.
+                      Wybierz kluby, dla których system naliczy zniżkę.
                     </span>
                   </span>
                 </label>
 
                 {clubDiscountEnabled && (
                   <div className="mt-4 space-y-4">
-                    <label className="block">
-                      <span className="mb-2 block text-sm font-bold text-gray-200">
-                        Kluby objęte zniżką *
-                      </span>
-                      <input
-                        id="competition-club-discount-clubs"
-                        type="text"
-                        placeholder="np. KŻR Warka, Klub Strzelecki Alfa"
-                        value={clubDiscountClubs}
-                        onChange={(event) => setClubDiscountClubs(event.target.value)}
-                        aria-invalid={!hasText(clubDiscountClubs)}
-                        className={requiredFieldClass(hasText(clubDiscountClubs))}
-                      />
-                    </label>
+                    <div>
+                      <label htmlFor="competition-club-discount-clubs" className="mb-2 block text-sm font-bold text-gray-200">Kluby objęte zniżką *</label>
+                      {catalogClubs.length ? <>
+                        <input id="competition-club-discount-clubs" placeholder="Szukaj klubu" value={clubDiscountSearch} onChange={(event) => setClubDiscountSearch(event.target.value)} className={requiredFieldClass(Boolean(clubDiscountIds.length))} />
+                        <div className="mt-2 flex flex-wrap gap-2">{clubDiscountIds.map((id) => { const club = catalogClubs.find((item) => item.id === id); return <button type="button" key={id} onClick={() => setClubDiscountIds((ids) => ids.filter((value) => value !== id))} className="rounded bg-green-800 px-3 py-2">{club?.short_name || `Klub ${id}`} ×</button>; })}</div>
+                        <div className="mt-2 max-h-48 overflow-y-auto rounded border border-zinc-700">{catalogClubs.filter((club) => !clubDiscountIds.includes(club.id) && (club.short_name + " " + club.full_name).toLocaleLowerCase("pl").includes(clubDiscountSearch.toLocaleLowerCase("pl"))).slice(0, 30).map((club) => <button type="button" key={club.id} onClick={() => { setClubDiscountIds((ids) => [...ids, club.id]); setClubDiscountSearch(""); }} className="block w-full px-3 py-2 text-left hover:bg-zinc-700">{club.short_name}</button>)}</div>
+                        {!clubDiscountIds.length && clubDiscountClubs && <p className="text-yellow-300">Dotychczasowe ustawienie: {clubDiscountClubs}. Wybierz kluby z katalogu.</p>}
+                      </> : <input id="competition-club-discount-clubs" value={clubDiscountClubs} onChange={(event) => setClubDiscountClubs(event.target.value)} className={requiredFieldClass(hasText(clubDiscountClubs))} placeholder="Nazwa klubu" />}
+                    </div>
 
                     <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_220px]">
                       <fieldset className="rounded-xl border border-zinc-700 bg-zinc-900/60 p-4">
