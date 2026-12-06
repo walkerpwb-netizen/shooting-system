@@ -894,6 +894,7 @@ function OrganizerContent() {
       ...currentDisciplines,
       createBlankDiscipline(),
     ]);
+    focusInvalidField(`discipline-${disciplines.length}-name`);
   }
 
   function moveDiscipline(index: number, direction: -1 | 1) {
@@ -2121,7 +2122,7 @@ function OrganizerContent() {
 
           </div>
 
-          <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row">
+          <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:justify-end">
             {!adminClubId && <button type="button" onClick={() => router.push("/organizer/public-profile")} className="ui-button rounded-2xl bg-zinc-700 px-6 py-4 font-bold text-white hover:bg-zinc-600">Publiczna karta</button>}
             {adminClubId && (
               <button
@@ -2142,6 +2143,27 @@ function OrganizerContent() {
                 ? "Zamknij"
                 : "Nowe zawody"}
             </button>
+
+            {showCreateForm && !isTrainingForm && canManageDisciplines && (
+              <button
+                type="button"
+                onClick={handleAddDiscipline}
+                className="ui-button w-full md:w-auto bg-blue-700 hover:bg-blue-600 text-white px-6 py-4 rounded-2xl font-bold transition"
+              >
+                Dodaj Konkurencję
+              </button>
+            )}
+
+            {showCreateForm && !isTrainingForm && (
+              <button
+                type="button"
+                onClick={handleSaveCompetition}
+                disabled={loading}
+                className="ui-button w-full md:w-auto bg-green-700 hover:bg-green-600 disabled:opacity-50 text-white px-6 py-4 rounded-2xl font-bold transition"
+              >
+                {loading ? "Zapisywanie..." : editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}
+              </button>
+            )}
 
             {!showCreateForm && (
               <button
@@ -2193,6 +2215,10 @@ function OrganizerContent() {
                 ? eventLabels.titleEdit
                 : eventLabels.titleCreate}
             </h2>
+
+            {!isTrainingForm && message && (
+              <p role="status" className="text-center text-white font-medium mb-4">{message}</p>
+            )}
 
             {!canManageDisciplines && (
               <p className="bg-yellow-950/30 border border-yellow-800 text-yellow-100 rounded-xl p-4 mb-6">
@@ -3664,17 +3690,7 @@ function OrganizerContent() {
               </div>
             )}
 
-            {!isTrainingForm && canManageDisciplines && (
-              <button
-                type="button"
-                onClick={handleAddDiscipline}
-                className="w-full mt-8 bg-blue-700 hover:bg-blue-600 text-white py-4 rounded-xl font-bold transition"
-              >
-                Dodaj Konkurencję
-              </button>
-            )}
-
-            <button
+            {isTrainingForm && <button
               onClick={handleSaveCompetition}
               disabled={loading}
               className="w-full mt-4 bg-green-700 hover:bg-green-600 disabled:opacity-50 text-white py-4 rounded-xl font-bold transition"
@@ -3684,9 +3700,9 @@ function OrganizerContent() {
                 : editingCompetitionId
                   ? "Zapisz zmiany"
                   : eventLabels.submitCreate}
-            </button>
+            </button>}
 
-            {message && (
+            {isTrainingForm && message && (
               <p className="text-center text-white font-medium mt-4">
                 {message}
               </p>
