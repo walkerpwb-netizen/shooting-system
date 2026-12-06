@@ -355,9 +355,9 @@ export default function OrganizerCompetitionPage() {
     );
   }, [competition]);
 
-  const manualTotalFee = useMemo(() => {
+  const { total: manualTotalFee, discount: manualDiscount } = useMemo(() => {
     if (!competition || manualDisciplines.length === 0) {
-      return 0;
+      return { total: 0, discount: 0 };
     }
 
     const competitionFee = parseFee(competition.entry_fee);
@@ -373,7 +373,8 @@ export default function OrganizerCompetitionPage() {
       }, 0);
     }
 
-    total -= manualClubDiscount(competition, manualParticipant.club, manualCatalogClubId, manualDisciplines.length, total);
+    const discount = manualClubDiscount(competition, manualParticipant.club, manualCatalogClubId, manualDisciplines.length, total);
+    total -= discount;
 
     total += manualDisciplines.reduce((sum, selectedDiscipline) => {
       if (selectedDiscipline.ammo_type !== "club") {
@@ -395,7 +396,7 @@ export default function OrganizerCompetitionPage() {
         + clayFee;
     }, 0);
 
-    return total;
+    return { total, discount };
   }, [competition, manualDisciplines, manualParticipant.club, manualCatalogClubId]);
 
   const squadDisciplines = useMemo(() => {
@@ -2121,6 +2122,11 @@ export default function OrganizerCompetitionPage() {
                           <p className="text-3xl font-black text-red-700">
                             {formatFee(manualTotalFee)}
                           </p>
+                          {manualDiscount > 0 && (
+                            <p className="mt-2 font-semibold text-green-700">
+                              Uwzględniono rabat klubowy: -{formatFee(manualDiscount)}.
+                            </p>
+                          )}
                         </div>
 
                         <button
