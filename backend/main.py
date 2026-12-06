@@ -3391,7 +3391,14 @@ def send_push_notifications(
     return result
 
 
+def is_test_event(competition: Competition) -> bool:
+    return bool(re.match(r"^test\b", (competition.name or "").lstrip(), re.IGNORECASE))
+
+
 def notify_new_published_event(competition: Competition, db) -> dict[str, int]:
+    if is_test_event(competition):
+        return {"eligible": 0, "sent": 0, "failed": 0, "expired": 0}
+
     location_line = push_event_location_line(competition)
     body = competition.name
 
@@ -3413,6 +3420,9 @@ def notify_participants_event_cancelled(
     cancellation_reason: str,
     db,
 ) -> dict[str, int]:
+    if is_test_event(competition):
+        return {"eligible": 0, "sent": 0, "failed": 0, "expired": 0}
+
     participant_emails = {
         participant.user_email
         for participant in participants
@@ -3439,6 +3449,9 @@ def notify_participants_event_cancelled(
 
 
 def notify_participants_event_started(competition: Competition, db) -> dict[str, int]:
+    if is_test_event(competition):
+        return {"eligible": 0, "sent": 0, "failed": 0, "expired": 0}
+
     participant_emails = {
         participant.user_email
         for participant in competition_shooter_participants(competition, db)
@@ -3464,6 +3477,9 @@ def notify_organizer_participant_change(
     action: str,
     db,
 ) -> dict[str, int]:
+    if is_test_event(competition):
+        return {"eligible": 0, "sent": 0, "failed": 0, "expired": 0}
+
     organizer = competition_owner_user(competition, db)
 
     if not organizer:
@@ -17657,7 +17673,7 @@ def cancel_competition(
     cancellation_reason = push_clean_text(data.cancellation_reason, 220)
     sent_count = 0
 
-    if data.notify_participants:
+    if data.notify_participants and not is_test_event(competition):
         try:
             sent_count = send_competition_cancelled_emails(
                 competition,
