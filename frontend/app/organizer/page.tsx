@@ -240,6 +240,10 @@ function hasText(value: string) {
   return Boolean(value.trim());
 }
 
+function normalizeRangeSearch(value: string) {
+  return value.trim().toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/ł/g, "l");
+}
+
 function datetimeLocalValue(value: string | null | undefined) {
   if (!value) {
     return "";
@@ -629,6 +633,8 @@ function OrganizerContent() {
   const [shootingRangeId, setShootingRangeId] = useState<number | null>(null);
   const [ranges, setRanges] = useState<ShootingRange[]>([]);
   const [rangeSearch, setRangeSearch] = useState("");
+  const [rangeSuggestionsOpen, setRangeSuggestionsOpen] = useState(false);
+  const [activeRangeIndex, setActiveRangeIndex] = useState(0);
   const [rangesError, setRangesError] = useState("");
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
@@ -674,6 +680,21 @@ function OrganizerContent() {
   const [showDisciplineContact, setShowDisciplineContact] = useState(false);
   const canManageDisciplines = !editingCompetitionId || editingCompetitionStatus === "draft";
   const isTrainingForm = eventType === "training";
+  const normalizedRangeSearch = normalizeRangeSearch(rangeSearch);
+  const matchingRanges = normalizedRangeSearch.length >= 2
+    ? ranges.filter((range) => normalizeRangeSearch(`${range.name} ${range.address || ""}`).includes(normalizedRangeSearch)).slice(0, 10)
+    : [];
+  const selectedRange = ranges.find((range) => range.id === shootingRangeId);
+
+  function selectRange(range: ShootingRange) {
+    setShootingRangeId(range.id);
+    setLocation(range.name);
+    setRangeSearch(range.name);
+    setLatitude(range.latitude);
+    setLongitude(range.longitude);
+    setRangeSuggestionsOpen(false);
+    setActiveRangeIndex(0);
+  }
   const eventLabels = {
     name: isTrainingForm ? "szkolenia" : "zawodów",
     titleCreate: isTrainingForm ? "Utwórz nowe szkolenie" : "Utwórz nowe zawody",
@@ -783,6 +804,8 @@ function OrganizerContent() {
     setLocation("");
     setShootingRangeId(null);
     setRangeSearch("");
+    setRangeSuggestionsOpen(false);
+    setActiveRangeIndex(0);
     setLatitude(null);
     setLongitude(null);
     setLocatingMapPosition(false);
@@ -970,7 +993,9 @@ function OrganizerContent() {
     setDate(competitionDetails.date);
     setLocation(competitionDetails.location);
     setShootingRangeId(competitionDetails.shooting_range_id ?? null);
-    setRangeSearch("");
+    setRangeSearch(competitionDetails.location);
+    setRangeSuggestionsOpen(false);
+    setActiveRangeIndex(0);
     setLatitude(competitionDetails.latitude ?? null);
     setLongitude(competitionDetails.longitude ?? null);
     setEntryFee(competitionDetails.entry_fee || "");
@@ -2205,24 +2230,56 @@ function OrganizerContent() {
                   aria-invalid={!hasText(location)} required className={requiredFieldClass(hasText(location))} />
               ) : (
                 <div className="space-y-2 rounded-xl border border-zinc-700 p-4">
-                  <label htmlFor="range-search" className="block font-semibold">Strzelnica *</label>
-                  <input id="range-search" type="search" value={rangeSearch}
-                    onChange={(e) => setRangeSearch(e.target.value)} placeholder="Szukaj po nazwie lub adresie"
-                    className={requiredFieldClass(true)} />
-                  <select id="competition-location" value={shootingRangeId ?? ""}
-                    onChange={(e) => {
-                      const range = ranges.find((item) => item.id === Number(e.target.value));
-                      setShootingRangeId(range?.id ?? null);
-                      if (range) { setLocation(range.name); setLatitude(range.latitude); setLongitude(range.longitude); }
-                      else if (!editingCompetitionId) { setLocation(""); setLatitude(null); setLongitude(null); }
-                    }} aria-invalid={!shootingRangeId && !editingCompetitionId}
-                    className={requiredFieldClass(Boolean(shootingRangeId) || Boolean(editingCompetitionId))}>
-                    <option value="">Wybierz strzelnicę z katalogu</option>
-                    {ranges.filter((range) => range.id === shootingRangeId || `${range.name} ${range.address}`.toLocaleLowerCase("pl").includes(rangeSearch.trim().toLocaleLowerCase("pl"))).map((range) => (
-                      <option key={range.id} value={range.id}>{range.name}{range.address ? ` — ${range.address}` : ""}</option>
-                    ))}
-                  </select>
-                  {editingCompetitionId && !shootingRangeId && <p className="text-sm text-amber-200">Dotychczasowe miejsce: {location}. Wybierz strzelnicę, aby powiązać je z katalogiem.</p>}
+                  <label htmlFor="competition-location" className="block font-semibold">Strzelnica *</label>
+                  <div className="relative">
+                    <input id="competition-location" type="text" value={rangeSearch}
+                      placeholder="Wpisz nazwę lub adres strzelnicy"
+                      role="combobox" aria-autocomplete="list" aria-controls="range-suggestions"
+                      aria-expanded={rangeSuggestionsOpen && matchingRanges.length > 0}
+                      aria-activedescendant={rangeSuggestionsOpen && matchingRanges[activeRangeIndex] ? `range-option-${matchingRanges[activeRangeIndex].id}` : undefined}
+                      aria-invalid={!shootingRangeId && !hasText(location)}
+                      autoComplete="off"
+                      onFocus={() => setRangeSuggestionsOpen(true)}
+                      onBlur={() => setRangeSuggestionsOpen(false)}
+                      onChange={(event) => {
+                        setRangeSearch(event.target.value);
+                        setShootingRangeId(null);
+                        setLocation("");
+                        setLatitude(null);
+                        setLongitude(null);
+                        setActiveRangeIndex(0);
+                        setRangeSuggestionsOpen(true);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          setRangeSuggestionsOpen(false);
+                        } else if (matchingRanges.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                          event.preventDefault();
+                          setRangeSuggestionsOpen(true);
+                          setActiveRangeIndex((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + matchingRanges.length) % matchingRanges.length);
+                        } else if (event.key === "Enter" && rangeSuggestionsOpen && matchingRanges[activeRangeIndex]) {
+                          event.preventDefault();
+                          selectRange(matchingRanges[activeRangeIndex]);
+                        }
+                      }}
+                      className={requiredFieldClass(Boolean(shootingRangeId) || Boolean(editingCompetitionId && hasText(location)))} />
+                    {rangeSuggestionsOpen && matchingRanges.length > 0 && (
+                      <ul id="range-suggestions" role="listbox" className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-green-700 bg-white py-1 text-black shadow-2xl dark:bg-zinc-900 dark:text-white">
+                        {matchingRanges.map((range, index) => (
+                          <li id={`range-option-${range.id}`} key={range.id} role="option" aria-selected={index === activeRangeIndex}>
+                            <button type="button" className={`w-full px-4 py-2 text-left hover:bg-green-100 dark:hover:bg-zinc-700 ${index === activeRangeIndex ? "bg-green-50 dark:bg-zinc-800" : ""}`}
+                              onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActiveRangeIndex(index)} onClick={() => selectRange(range)}>
+                              <span className="block font-semibold">{range.name}</span>
+                              {range.address && <span className="block text-sm text-gray-600 dark:text-gray-300">{range.address}</span>}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  {selectedRange?.address && <p className="text-sm text-gray-300">{selectedRange.address}</p>}
+                  {rangeSuggestionsOpen && normalizedRangeSearch.length >= 2 && !matchingRanges.length && !rangesError && <p className="text-sm text-gray-300">Nie znaleziono strzelnicy w katalogu.</p>}
+                  {editingCompetitionId && !shootingRangeId && hasText(location) && <p className="text-sm text-amber-200">Dotychczasowe miejsce: {location}. Wybierz strzelnicę, aby powiązać je z katalogiem.</p>}
                   <button type="button" className="text-sm font-bold underline" onClick={() => {
                     void getShootingRanges().then((items) => {
                       setRanges(items.sort((a, b) => a.name.localeCompare(b.name, "pl")));
