@@ -11234,10 +11234,37 @@ async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(F
         incoming = parse_club_workbook(contents)
     except Exception as exc:
         raise HTTPException(400, str(exc) if isinstance(exc, ValueError) else "Nie można odczytać pliku XLSX") from exc
+    return apply_pzss_catalog_import(incoming, hashlib.sha256(contents).hexdigest(), [], False, apply, preview_token, db)
+
+
+@app.post("/admin/pzss-catalog/import-pdf")
+async def import_pzss_catalog_pdfs(files: list[UploadFile] = File(...), apply: bool = Form(False), preview_token: str = Form(""), admin: User = Depends(get_current_admin), db=Depends(get_db)):
+    if not files or len(files) > 50:
+        raise HTTPException(400, "Wybierz od 1 do 50 plików PDF")
+    pdfs = []
+    total_size = 0
+    for file in files:
+        if not (file.filename or "").lower().endswith(".pdf"):
+            raise HTTPException(400, "Wybierz wyłącznie pliki PDF")
+        contents = await file.read(5 * 1024 * 1024 + 1)
+        total_size += len(contents)
+        if len(contents) > 5 * 1024 * 1024 or total_size > 19 * 1024 * 1024:
+            raise HTTPException(400, "Plik PDF przekracza 5 MB lub cały zestaw przekracza 19 MB")
+        pdfs.append((file.filename or "plik.pdf", contents))
+    try:
+        from pzss_catalog_pdf import parse_club_pdfs
+        incoming, omitted = await asyncio.to_thread(parse_club_pdfs, pdfs)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    fingerprint = {"format": "pdf", "files": sorted(hashlib.sha256(contents).hexdigest() for _, contents in pdfs)}
+    return apply_pzss_catalog_import(incoming, fingerprint, omitted, True, apply, preview_token, db)
+
+
+def apply_pzss_catalog_import(incoming, file_fingerprint, omitted, skipped_without_license, apply, preview_token, db):
     if apply and db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(845932610)"))
     existing = db.query(PzssCatalogClub).order_by(PzssCatalogClub.id).all()
-    preview_state = {"file": hashlib.sha256(contents).hexdigest(), "existing": [catalog_payload(club, True) for club in existing]}
+    preview_state = {"file": file_fingerprint, "existing": [catalog_payload(club, True) for club in existing]}
     expected_token = hashlib.sha256(json.dumps(preview_state, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if apply and preview_token != expected_token:
         raise HTTPException(409, "Lista lub plik zmieniły się od podglądu. Sprawdź plik ponownie.")
@@ -11249,7 +11276,7 @@ async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(F
         if key:
             by_license.setdefault(key, []).append(club)
     seen = set()
-    result = {"preview_token": expected_token, "added": [], "updated": [], "unchanged": [], "missing": [], "without_email": [], "invalid_email": [], "without_license": []}
+    result = {"preview_token": expected_token, "added": [], "added_details": [], "updated": [], "changed_details": [], "unchanged": [], "missing": [], "without_email": [], "invalid_email": [], "without_license": list(omitted), "skipped_without_license": skipped_without_license}
     assignments = []
     for item in incoming:
         name_matches = by_name.get(normalize_search_text(item.short_name).strip(), [])
@@ -11276,6 +11303,13 @@ async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(F
             seen.add(club.id)
         changed = not club or not club.active or any((getattr(club, f) or "") != getattr(item, f) for f in CATALOG_FIELDS)
         result["added" if not club else "updated" if changed else "unchanged"].append(item.short_name)
+        if not club:
+            result["added_details"].append({"row": item.row, **{field: getattr(item, field) for field in CATALOG_FIELDS}})
+        if club and changed:
+            changes = [{"field": field, "before": getattr(club, field) or "", "after": getattr(item, field)} for field in CATALOG_FIELDS if (getattr(club, field) or "") != getattr(item, field)]
+            if not club.active:
+                changes.append({"field": "active", "before": "wycofany", "after": "aktywny"})
+            result["changed_details"].append({"id": club.id, "short_name": item.short_name, "license_number": item.license_number, "changes": changes})
         if not item.license_number:
             result["without_license"].append(item.short_name)
         if not item.email:
@@ -11283,7 +11317,9 @@ async def import_pzss_catalog(file: UploadFile = File(...), apply: bool = Form(F
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", item.email):
             result["invalid_email"].append(item.short_name)
         assignments.append((item, club))
-    result["missing"] = [c.short_name for c in existing if c.active and c.id not in seen]
+    missing_clubs = [c for c in existing if c.active and c.id not in seen]
+    result["missing"] = [c.short_name for c in missing_clubs]
+    result["missing_details"] = [{"id": c.id, "short_name": c.short_name, "license_number": c.license_number or "", "address": c.address or ""} for c in missing_clubs]
     if apply:
         for index, (item, club) in enumerate(assignments):
             if club is None:
