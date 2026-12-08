@@ -2328,10 +2328,16 @@ def build_test_results_template_pdf(
                     fill="#D1D5DB",
                     width=1,
                 )
+                value_font = cell_font
+                if pzss_license_only and headers[cell_index] == "Licencja":
+                    font_size = cell_font.size
+                    while draw.textlength(safe(value), font=value_font) > widths[cell_index] - 20 and font_size > 8:
+                        font_size -= 1
+                        value_font = font(font_size)
                 draw.text(
-                    (cell_x + 10, current_y + 13),
-                    ellipsize(draw, value, cell_font, widths[cell_index] - 20),
-                    font=cell_font,
+                    (cell_x + 10, current_y + 13 + (cell_font.size - value_font.size) // 2),
+                    ellipsize(draw, value, value_font, widths[cell_index] - 20),
+                    font=value_font,
                     fill="#111827",
                 )
 
