@@ -161,6 +161,33 @@ class TestEventCreationTests(unittest.TestCase):
         self.assertEqual(len(detail["participants"]), 1)
         self.assertEqual(self.db.query(Competition).one().name, "Prawdziwe")
 
+    def test_test_publication_never_sends_push_but_real_publication_still_does(self):
+        competition_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        main.add_test_event_discipline(competition_id, discipline, self.owner)
+        training_id = main.create_isolated_test_event(
+            self.data(event_type="training", description="Program szkolenia", shooting_range_id=None),
+            None, self.owner, self.db,
+        )["competition_id"]
+        real_event = self.db.query(Competition).one()
+        real_event.event_type = "training"
+        self.db.commit()
+
+        with patch.object(main, "notify_new_published_event") as notify, \
+             patch.object(main, "send_push_notifications") as send, \
+             patch.object(main, "auto_complete_started_competitions"):
+            self.assertEqual(main.publish_test_event(competition_id, self.owner)["status"], "published")
+            self.assertEqual(main.publish_test_event(training_id, self.owner)["status"], "published")
+            main.unpublish_test_event(competition_id, self.owner)
+            main.publish_test_event(competition_id, self.owner)
+            notify.assert_not_called()
+            send.assert_not_called()
+
+            main.publish_competition(real_event.id, self.owner, self.db)
+            notify.assert_called_once()
+            self.assertEqual(notify.call_args.args[0].name, "Prawdziwe")
+
     def test_lifecycle_rejects_other_organizer_and_expired_event(self):
         event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
         other = User(email="other@example.test", role="organizer")
