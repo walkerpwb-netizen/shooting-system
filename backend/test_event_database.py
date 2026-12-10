@@ -1,9 +1,9 @@
 """Configuration and schema guard for the separate test-event database."""
 
 import hashlib
+import json
 
-from sqlalchemy import Column, MetaData, String, Table, create_engine, inspect, insert, select
-from sqlalchemy.schema import CreateIndex, CreateTable
+from sqlalchemy import Column, String, Table, UniqueConstraint, create_engine, inspect, insert, select
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 
@@ -17,13 +17,26 @@ def schema_metadata():
 
 
 def schema_fingerprint(metadata, dialect):
-    # A change in the event model must be accompanied by an explicit migration;
-    # create_all alone does not update columns in an existing database.
-    statements = []
-    for table in metadata.sorted_tables:
-        statements.append(str(CreateTable(table).compile(dialect=dialect)))
-        statements.extend(sorted(str(CreateIndex(index).compile(dialect=dialect)) for index in table.indexes))
-    return hashlib.sha256("\n".join(statements).encode()).hexdigest()
+    # Canonicalize unordered SQLAlchemy constraint/index collections: rendered
+    # CREATE TABLE statements can vary with Python's hash seed between runs.
+    tables = []
+    for table in sorted(metadata.tables.values(), key=lambda item: item.name):
+        columns = []
+        for column in table.columns:
+            columns.append({
+                "name": column.name,
+                "type": str(column.type.compile(dialect=dialect)),
+                "nullable": column.nullable,
+                "primary_key": column.primary_key,
+                "default": str(column.server_default.arg) if column.server_default is not None else None,
+                "foreign_keys": sorted((fk.target_fullname, fk.ondelete or "") for fk in column.foreign_keys),
+            })
+        indexes = sorted((index.name, bool(index.unique), tuple(column.name for column in index.columns)) for index in table.indexes)
+        uniques = sorted((constraint.name or "", tuple(column.name for column in constraint.columns))
+                         for constraint in table.constraints if isinstance(constraint, UniqueConstraint))
+        tables.append({"name": table.name, "columns": columns, "indexes": indexes, "unique_constraints": uniques})
+    payload = json.dumps(tables, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def make_test_engine(production, database_url):

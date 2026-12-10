@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from sqlalchemy import create_engine, inspect, text
@@ -47,6 +50,16 @@ class TestEventDatabaseTests(unittest.TestCase):
             conn.execute(text("UPDATE test_event_schema SET fingerprint = 'old'"))
         with self.assertRaises(RuntimeError):
             verify_test_database(self.primary, self.test)
+
+    def test_schema_fingerprint_is_stable_across_process_hash_seeds(self):
+        code = ("from sqlalchemy import create_engine; "
+                "from test_event_database import schema_fingerprint,schema_metadata; "
+                "print(schema_fingerprint(schema_metadata(), create_engine('sqlite://').dialect))")
+        values = []
+        for seed in ("1", "2", "random"):
+            environment = dict(os.environ, PYTHONHASHSEED=seed, DATABASE_URL="sqlite://", TEST_EVENT_DATABASE_URL="")
+            values.append(subprocess.check_output([sys.executable, "-c", code], env=environment, text=True).strip())
+        self.assertEqual(len(set(values)), 1)
 
 
 if __name__ == "__main__":
