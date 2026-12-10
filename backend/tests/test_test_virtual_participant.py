@@ -1,0 +1,108 @@
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from sqlalchemy import create_engine, insert, select
+from sqlalchemy.orm import sessionmaker
+
+from database import Base
+from models import Competition, User
+from test_event_store import event_metadata
+
+bootstrap_engine = create_engine("sqlite://")
+Base.metadata.create_all(bootstrap_engine)
+with patch("database.SessionLocal", sessionmaker(bind=bootstrap_engine)):
+    import main
+bootstrap_engine.dispose()
+
+
+class VirtualParticipantTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.primary = create_engine(f"sqlite:///{self.directory.name}/primary.db")
+        self.isolated = create_engine(f"sqlite:///{self.directory.name}/test.db")
+        Base.metadata.create_all(self.primary)
+        self.metadata = event_metadata()
+        self.metadata.create_all(self.isolated)
+        self.owner = User(email="owner@example.test", role="organizer")
+        self.previous_engine = getattr(main.app.state, "test_event_engine", None)
+        main.app.state.test_event_engine = self.isolated
+        self.engine_patch = patch("database.engine", self.primary)
+        self.engine_patch.start()
+        with self.primary.begin() as c:
+            c.execute(insert(Competition.__table__).values(id=1, name="Real", date="2026-12-10", location="Real", created_by=self.owner.email))
+        with self.isolated.begin() as c:
+            c.execute(insert(self.metadata.tables["competitions"]).values(id=1, name="TEST", date="2026-12-10", location="Test", created_by=self.owner.email, status="published"))
+            c.execute(insert(self.metadata.tables["test_event_lifetimes"]).values(competition_id=1, expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+            c.execute(insert(self.metadata.tables["disciplines"]).values(id=1, competition_id=1, name="IPSC", scoring_type="points", discipline_type="ipsc-pistol", shots_count=10))
+
+    def tearDown(self):
+        self.engine_patch.stop()
+        main.app.state.test_event_engine = self.previous_engine
+        self.isolated.dispose()
+        self.primary.dispose()
+        self.directory.cleanup()
+
+    def test_creates_confirmed_virtual_shooter_only_in_test_database(self):
+        result = main.generate_test_participant(1, self.owner)
+        self.assertEqual(result["discipline_ids"], [1])
+        with self.isolated.connect() as c:
+            participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
+            entry = c.execute(select(self.metadata.tables["participant_disciplines"])).mappings().one()
+            self.assertTrue(participant["user_email"].endswith("@test.invalid"))
+            self.assertEqual((participant["checked_in"], participant["paid"], participant["total_fee"]), (1, 1, "0"))
+            self.assertIn(entry["division"], main.DYNAMIC_DISCIPLINE_DIVISIONS["ipsc-pistol"])
+            self.assertEqual(entry["power_factor"], "minor")
+        with self.primary.connect() as c:
+            self.assertEqual(c.execute(select(Competition.__table__.c.name)).scalar_one(), "Real")
+            self.assertEqual(c.execute(select(main.CompetitionParticipant.__table__)).all(), [])
+
+    def test_rejects_other_organizer_expired_event_and_full_event(self):
+        with self.assertRaises(HTTPException) as denied:
+            main.generate_test_participant(1, User(email="other@example.test", role="organizer"))
+        self.assertEqual(denied.exception.status_code, 403)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["test_event_lifetimes"].update().values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        with self.assertRaises(HTTPException) as expired:
+            main.generate_test_participant(1, self.owner)
+        self.assertEqual(expired.exception.status_code, 404)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["test_event_lifetimes"].update().values(expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+            c.execute(self.metadata.tables["competitions"].update().values(participant_limit=1))
+        main.generate_test_participant(1, self.owner)
+        with self.assertRaises(HTTPException) as full:
+            main.generate_test_participant(1, self.owner)
+        self.assertEqual(full.exception.status_code, 400)
+
+    def test_only_published_competitions_are_supported(self):
+        for status in ("draft", "started", "completed"):
+            with self.isolated.begin() as c:
+                c.execute(self.metadata.tables["competitions"].update().values(status=status))
+            with self.assertRaises(HTTPException) as error:
+                main.generate_test_participant(1, self.owner)
+            self.assertEqual(error.exception.status_code, 400)
+
+    def test_http_route_requires_authentication(self):
+        route = next(route for route in main.app.routes if getattr(route, "path", "") == "/test-events/{competition_id}/virtual-participants")
+        self.assertIn("POST", route.methods)
+        self.assertIn(main.get_current_organizer, [dependency.call for dependency in route.dependant.dependencies])
+
+    def test_generated_clay_shooters_receive_distinct_squad_positions(self):
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["disciplines"].update().values(
+                discipline_type="trap", clay_variant="trap-25", clay_series_count=1, shots_count=25
+            ))
+        for _ in range(7):
+            main.generate_test_participant(1, self.owner)
+        with self.isolated.connect() as c:
+            table = self.metadata.tables["participant_disciplines"]
+            positions = c.execute(select(table.c.squad_group_number, table.c.squad_position)).all()
+        self.assertEqual(len(set(positions)), 7)
+        self.assertEqual(sum(1 for group, _ in positions if group == 1), 6)
+        self.assertEqual(sum(1 for group, _ in positions if group == 2), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

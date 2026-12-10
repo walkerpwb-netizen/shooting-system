@@ -5,7 +5,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import func, or_, text
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from PIL import Image, ImageOps, ImageDraw, ImageFont, UnidentifiedImageError
 from html import escape
@@ -14047,6 +14048,79 @@ def update_organizer_participant_payment_status(
         "message": "Status zawodnika zaktualizowany",
         "participant": participant_payment_row(participant, db),
     }
+
+
+@app.post("/test-events/{competition_id}/virtual-participants")
+def generate_test_participant(
+    competition_id: int,
+    user: User = Depends(get_current_organizer),
+):
+    """Create a virtual shooter only in the explicitly addressed test database."""
+    from database import engine as production_engine
+    from test_event_store import assert_separate_databases, event_metadata
+
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated is None:
+        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
+    assert_separate_databases(production_engine, isolated)
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+
+    with Session(isolated) as db, db.begin():
+        # The expiry worker takes this lock first as well, preventing races and
+        # avoiding a different lock order between creation and cleanup.
+        expiry = db.execute(select(lifetime.c.expires_at).where(
+            lifetime.c.competition_id == competition_id
+        ).with_for_update()).scalar_one_or_none()
+        if expiry is None:
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe wygasło")
+        competition = db.query(Competition).filter(Competition.id == competition_id).with_for_update().first()
+        if not competition:
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+        if not can_manage_competition(user, competition):
+            raise HTTPException(status_code=403, detail="Brak dostępu")
+        if competition.status != "published" or is_training_event(competition):
+            raise HTTPException(status_code=400, detail="Generator jest dostępny w opublikowanych zawodach testowych")
+        count = db.query(CompetitionParticipant).filter(
+            CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
+        ).count()
+        if competition.participant_limit and count >= competition.participant_limit:
+            raise HTTPException(status_code=400, detail="Limit zawodników został osiągnięty")
+        disciplines = db.query(Discipline).filter(Discipline.competition_id == competition.id).all()
+        if not disciplines:
+            raise HTTPException(status_code=400, detail="Dodaj co najmniej jedną konkurencję")
+        selected = [discipline for discipline in disciplines if secrets.randbelow(2)]
+        if not selected:
+            selected = [secrets.choice(disciplines)]
+        identifier = uuid4().hex
+        now = datetime.now(APP_TIMEZONE).isoformat()
+        participant = CompetitionParticipant(
+            competition_id=competition.id, user_email=f"virtual-{identifier}@test.invalid",
+            first_name="Wirtualny", last_name=f"Zawodnik {identifier[:8]}",
+            license_number="Brak", club="TEST", entry_type="shooter", total_fee="0",
+            checked_in=1, checked_in_at=now, paid=1, paid_at=now,
+        )
+        db.add(participant)
+        db.flush()
+        for discipline in selected:
+            discipline_type = normalize_discipline_type(discipline.discipline_type or "")
+            divisions = DYNAMIC_DISCIPLINE_DIVISIONS.get(discipline_type, [])
+            selection = JoinDisciplineData(
+                discipline_id=discipline.id, ammo_type="own",
+                division=discipline.fixed_division or (secrets.choice(divisions) if divisions else ""),
+                power_factor=discipline.fixed_power_factor or "minor",
+            )
+            division, power_factor = normalize_participant_dynamic_fields(selection, discipline)
+            entry = ParticipantDiscipline(participant_id=participant.id, discipline_id=discipline.id,
+                                          ammo_type="own", division=division, power_factor=power_factor)
+            assign_squad_group(entry, db)
+            db.add(entry)
+            db.flush()
+        return {"participant_id": participant.id, "name": f"{participant.first_name} {participant.last_name}",
+                "discipline_ids": [discipline.id for discipline in selected]}
 
 
 @app.post("/organizer/competitions/{competition_id}/manual-participants")
