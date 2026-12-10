@@ -22,6 +22,14 @@ When checking backend Python files on this server, use `python3`; the `python` c
 If GitHub Actions fails, inspect the failed job, fix the cause, push a follow-up commit, and monitor the new run. If logs are not accessible, report the inaccessible logs and at least identify the failing job and step from the available Actions summary.
 <!-- END:nextjs-agent-rules -->
 
+# Organizer test mode
+
+- When changing event, registration, judging, results, payment-management or document features, check and update both normal and test workflows where applicable; verify both paths. Respect explicitly requested differences below.
+- Test events live in a separate database (`TEST_EVENT_DATABASE_URL`) and use explicitly identified test routes. Real and test IDs can overlap: never infer the database from an ID, mix their records, or write test data to real competitions, rankings, statistics or achievements. Real accounts and shared catalogs may be read for test events.
+- Test events have a `TEST` name prefix, green name and 48-hour countdown; their data is deleted after expiry. Preserve date restrictions, expiry checks, cleanup and the organizer's ability to delete test events in any status.
+- Test registration calculates normal prices and permits practice with payment and attendance statuses, but participants are informed they need not pay or attend. Test publication must not send new-event push notifications. Virtual participants and judges must remain usable in test competitions, including while in progress.
+- Test results, live views and downloadable PDF, Excel and PZSS documents must follow the normal workflows and document layouts while reading only test-event results; the event name itself retains its `TEST` prefix. The organizer's selected mode persists across reloads and logout in that browser until manually changed.
+
 # Production maintenance mode
 
 The server provides `maintenance on --minutes MINUTES --allow IP`,
