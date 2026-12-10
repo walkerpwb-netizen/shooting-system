@@ -1,9 +1,11 @@
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from openpyxl import load_workbook
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
@@ -282,6 +284,46 @@ class TestEventCreationTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as expired:
                 main.get_live_test_category(event_id, f"discipline-{discipline_id}", self.owner, self.db)
             self.assertEqual(expired.exception.status_code, 404)
+
+    def test_completed_test_event_exports_are_isolated_and_marked(self):
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        main.publish_test_event(event_id, self.owner)
+        participant_id = main.generate_test_participant(event_id, self.owner)["participant_id"]
+        main.start_test_event(event_id, self.owner)
+        main.update_test_event_payment_status(event_id, participant_id, main.ParticipantPaymentStatusData(checked_in=True, paid=True), self.owner, self.db)
+        with self.assertRaises(HTTPException) as not_completed:
+            main.download_test_event_results_pdf(event_id, self.owner, self.db)
+        self.assertEqual(not_completed.exception.status_code, 400)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["discipline_results"].insert().values(
+                competition_id=event_id, discipline_id=discipline_id, participant_id=participant_id,
+                judge_email="judge@example.test", points="95"))
+        main.finish_test_event(event_id, self.owner)
+        other = User(email="other@example.test", role="organizer")
+        with self.assertRaises(HTTPException) as denied:
+            main.download_test_event_results_excel(event_id, other, self.db)
+        self.assertEqual(denied.exception.status_code, 403)
+
+        pdf = main.download_test_event_results_pdf(event_id, self.owner, self.db)
+        self.assertTrue(pdf.body.startswith(b"%PDF"))
+        self.assertIn(b"TEST", pdf.body)
+        self.assertIn(b"95", pdf.body)
+        excel = main.download_test_event_results_excel(event_id, self.owner, self.db)
+        sheet = load_workbook(BytesIO(excel.body)).active
+        self.assertTrue(sheet.title.startswith("TEST"))
+        self.assertEqual(sheet["F2"].value, 95)
+        officials = main.PzssCommuniqueOfficials(technical_delegate="Jan Nowak", rts_chair="Anna Kowalska")
+        report = main.generate_test_event_pzss_pdf(event_id, officials, self.owner, self.db)
+        self.assertTrue(report.body.startswith(b"%PDF"))
+        self.assertEqual(main.get_test_event_pzss_pdf(event_id, self.owner).body, report.body)
+        self.assertEqual(self.db.query(main.PzssCommunique).count(), 0)
+        main.delete_isolated_test_event(event_id, self.owner)
+        with self.isolated.connect() as c:
+            self.assertEqual(c.execute(select(self.metadata.tables["pzss_communiques"])).all(), [])
+        self.assertEqual(self.db.query(Competition).one().name, "Prawdziwe")
 
     def test_real_shooter_must_acknowledge_free_test_event_and_never_writes_to_real_event(self):
         shooter = User(email="shooter@example.test", first_name="Jan", last_name="Kowalski", role="shooter",

@@ -1944,7 +1944,7 @@ def pdf_filename_slug(value: str) -> str:
     return slug or "raport"
 
 
-def competition_head_judge_name(competition: Competition, db) -> str:
+def competition_head_judge_name(competition: Competition, db, user_db=None) -> str:
     judge = (
         db.query(CompetitionParticipant)
         .filter(
@@ -1958,7 +1958,7 @@ def competition_head_judge_name(competition: Competition, db) -> str:
     if not judge:
         return ""
 
-    data = public_participant(judge, db)
+    data = public_participant(judge, db, user_db=user_db)
     return participant_result_display_name(data) or data.get("user_email", "")
 
 
@@ -1995,7 +1995,7 @@ def competition_pdf_result_categories(competition: Competition, db):
     ]
 
 
-def build_competition_results_pdf(competition: Competition, db) -> bytes:
+def build_competition_results_pdf(competition: Competition, db, user_db=None) -> bytes:
     page_width = 595
     page_height = 842
     margin_x = 38
@@ -2040,7 +2040,7 @@ def build_competition_results_pdf(competition: Competition, db) -> bytes:
         return safe[: max(0, length - 3)] + "..."
 
     categories = competition_pdf_result_categories(competition, db)
-    head_judge = competition_head_judge_name(competition, db)
+    head_judge = competition_head_judge_name(competition, db, user_db)
 
     add_line("KOMUNIKAT KLASYFIKACYJNY", 18, "F2", gap=24)
     add_line(competition.name, 15, "F2", gap=20)
@@ -2065,6 +2065,7 @@ def build_competition_results_pdf(competition: Competition, db) -> bytes:
                 category["id"],
                 db,
                 include_license=True,
+                user_db=user_db,
             )
             shooters = payload.get("shooters", [])
             category_label = (
@@ -2140,6 +2141,7 @@ def build_test_results_template_pdf(
     test_mode: bool = True,
     technical_delegate: str = "",
     rts_chair: str = "",
+    user_db=None,
 ) -> bytes:
     page_width = 1240
     page_height = 1754
@@ -2486,7 +2488,11 @@ def build_test_results_template_pdf(
     draw = draw_header(certificate, "Lista certyfikacyjna wyników")
     draw_center(draw, 315, "LIST CERTYFIKACYJNY WYNIKÓW", font(40, True))
     body_y = 430
-    if pzss_license_only:
+    if pzss_license_only and test_mode:
+        draw_wrapped(draw, margin, body_y,
+                     "DOKUMENT TESTOWY. Wyniki pochodzą z zawodów testowych i służą wyłącznie do ćwiczeń.",
+                     font(25), table_width, 14)
+    elif pzss_license_only:
         certificate_text = (
             f"Niniejszym zaświadcza się, że zawody {safe(competition.name)}, "
             f"przeprowadzone w miejscu {safe(competition.location)} w dniu "
@@ -2529,7 +2535,7 @@ def build_test_results_template_pdf(
         )
     signature_rows = [
         ("Delegat techniczny PZSS", technical_delegate),
-        ("Sędzia Główny Zawodów", competition_head_judge_name(competition, db)),
+        ("Sędzia Główny Zawodów", competition_head_judge_name(competition, db, user_db)),
         ("Przewodniczący Komisji RTS", rts_chair),
     ]
     signature_y = 970
@@ -2563,7 +2569,7 @@ def build_test_results_template_pdf(
     )
     staff_rows = []
     for judge in judges:
-        data = public_participant(judge, db, include_private=True)
+        data = public_participant(judge, db, include_private=True, user_db=user_db)
         staff_rows.append([
             "Sędzia Główny Zawodów" if judge.is_head_judge else "Sędzia",
             participant_result_display_name(data),
@@ -2571,7 +2577,7 @@ def build_test_results_template_pdf(
         ])
     if not staff_rows:
         staff_rows = [
-            ["Sędzia Główny Zawodów", competition_head_judge_name(competition, db) or "................................", ""],
+            ["Sędzia Główny Zawodów", competition_head_judge_name(competition, db, user_db) or "................................", ""],
             ["Przewodniczący Komisji RTS", "................................", ""],
             ["Kierownik biura zawodów", "................................", ""],
         ]
@@ -2599,6 +2605,7 @@ def build_test_results_template_pdf(
             category["id"],
             db,
             include_license=True,
+            user_db=user_db,
         )
         shooters = payload.get("shooters", [])
         if pzss_license_only:
@@ -2643,7 +2650,7 @@ def build_test_results_template_pdf(
         draw = ImageDraw.Draw(page)
         draw.line((margin, 1685, page_width - margin, 1685), fill="#E5E7EB", width=2)
         footer_note = (
-            "Komunikaty dla PZSS"
+            "TEST - Komunikaty dla PZSS" if test_mode and pzss_license_only else "Komunikaty dla PZSS"
             if pzss_license_only
             else "Testowy generator PDF - nie zastępuje obecnego generatora"
         )
@@ -13817,6 +13824,58 @@ def locked_owned_test_event(test_db, competition_id, user):
     if not can_manage_competition(user, competition):
         raise HTTPException(status_code=403, detail="Brak dostępu")
     return competition
+
+
+def completed_owned_test_competition(test_db, competition_id, user):
+    competition = locked_owned_test_event(test_db, competition_id, user)
+    if is_training_event(competition) or competition.status != "completed":
+        raise HTTPException(status_code=400, detail="Pliki wyników są dostępne po zakończeniu zawodów testowych")
+    return competition
+
+
+@app.get("/test-events/{competition_id}/results.pdf")
+def download_test_event_results_pdf(competition_id: int, user: User = Depends(get_current_organizer), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = completed_owned_test_competition(test_db, competition_id, user)
+        pdf = build_competition_results_pdf(competition, test_db, user_db=db)
+        filename = f"test-komunikat-wynikow-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
+        return Response(content=pdf, media_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@app.get("/test-events/{competition_id}/results.xlsx")
+def download_test_event_results_excel(competition_id: int, user: User = Depends(get_current_organizer), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = completed_owned_test_competition(test_db, competition_id, user)
+        categories = ((f"TEST - {category['name']}", result_category_payload(
+            competition, category["id"], test_db, include_license=True, user_db=db))
+            for category in competition_pdf_result_categories(competition, test_db) if category["type"] == "discipline")
+        filename = f"test-wyniki-{competition.id}-{pdf_filename_slug(competition.name)}.xlsx"
+        return Response(content=build_results_workbook(categories),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@app.get("/test-events/{competition_id}/pzss-communiques.pdf")
+def get_test_event_pzss_pdf(competition_id: int, user: User = Depends(get_current_organizer)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = completed_owned_test_competition(test_db, competition_id, user)
+        return pzss_pdf_response(competition, saved_pzss_pdf(competition.id, test_db))
+
+
+@app.post("/test-events/{competition_id}/pzss-communiques.pdf")
+def generate_test_event_pzss_pdf(competition_id: int, officials: PzssCommuniqueOfficials,
+                                 user: User = Depends(get_current_organizer), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = completed_owned_test_competition(test_db, competition_id, user)
+        saved = test_db.get(PzssCommunique, competition.id)
+        if saved:
+            return pzss_pdf_response(competition, saved.pdf)
+        technical_delegate, rts_chair = officials.cleaned_names()
+        pdf = build_test_results_template_pdf(competition, test_db, pzss_license_only=True, test_mode=True,
+                                              technical_delegate=technical_delegate, rts_chair=rts_chair, user_db=db)
+        test_db.add(PzssCommunique(competition_id=competition.id, pdf=pdf))
+        return pzss_pdf_response(competition, pdf)
 
 
 @app.put("/test-events/{competition_id}")

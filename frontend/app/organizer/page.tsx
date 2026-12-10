@@ -1102,7 +1102,7 @@ function OrganizerContent() {
       setMessage("");
       setResultsPdfDownloadingId(competition.id);
 
-      const response = await authFetch(apiUrl(`/organizer/competitions/${competition.id}/results.pdf`));
+      const response = await authFetch(apiUrl(`${competition.is_test ? "/test-events" : "/organizer/competitions"}/${competition.id}/results.pdf`));
 
       if (!response.ok) {
         const data = await response.json().catch(() => null);
@@ -1140,7 +1140,7 @@ function OrganizerContent() {
       setMessage("");
       setResultsExcelDownloadingId(competition.id);
 
-      const response = await authFetch(apiUrl(`/organizer/competitions/${competition.id}/results.xlsx`));
+      const response = await authFetch(apiUrl(`${competition.is_test ? "/test-events" : "/organizer/competitions"}/${competition.id}/results.xlsx`));
 
       if (!response.ok) {
         const data = await response.json().catch(() => null);
@@ -1178,7 +1178,7 @@ function OrganizerContent() {
       setMessage("");
       setPzssPdfDownloadingId(competition.id);
 
-      const response = await authFetch(apiUrl(`/organizer/competitions/${competition.id}/pzss-communiques.pdf`), {
+      const response = await authFetch(apiUrl(`${competition.is_test ? "/test-events" : "/organizer/competitions"}/${competition.id}/pzss-communiques.pdf`), {
         method: officials ? "POST" : "GET",
         ...(officials ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(officials) } : {}),
       });
@@ -1189,7 +1189,7 @@ function OrganizerContent() {
         return;
       }
 
-      setCompetitions((current) => current.map((item) => item.id === competition.id ? { ...item, has_pzss_communique: true } : item));
+      setCompetitions((current) => current.map((item) => item.id === competition.id && Boolean(item.is_test) === Boolean(competition.is_test) ? { ...item, has_pzss_communique: true } : item));
       const blob = await response.blob();
       const fileUrl = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -4024,9 +4024,7 @@ function OrganizerContent() {
                         </button>
                       )}
 
-                      {testMode ? (
-                        <button type="button" onClick={() => handleDeleteCompetition(competition.id)} className="ui-button bg-red-700 hover:bg-red-600 text-white px-4 py-2 rounded-xl font-semibold">Usuń</button>
-                      ) : competition.status === "completed" ? (
+                      {competition.status === "completed" && (!testMode || !isTrainingEvent) && (
                         <>
                           <button
                             type="button"
@@ -4056,7 +4054,11 @@ function OrganizerContent() {
                             {resultsExcelDownloadingId === competition.id ? "Generuję..." : "Excel wyników"}
                           </button>
                         </>
-                      ) : canDeleteCompetition ? (
+                      )}
+
+                      {testMode ? (
+                        <button type="button" onClick={() => handleDeleteCompetition(competition.id)} className="ui-button bg-red-700 hover:bg-red-600 text-white px-4 py-2 rounded-xl font-semibold">Usuń</button>
+                      ) : competition.status !== "completed" && canDeleteCompetition ? (
                         <button
                           type="button"
                           onClick={() => handleDeleteCompetition(competition.id)}
