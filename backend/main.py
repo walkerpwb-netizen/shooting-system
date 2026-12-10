@@ -74,6 +74,7 @@ import asyncio
 import hashlib
 import base64
 import json
+import logging
 import math
 import os
 import platform
@@ -223,6 +224,43 @@ async def start_meta_news_worker():
 @app.on_event("startup")
 async def start_external_visits_worker():
     app.state.external_visit_task = asyncio.create_task(external_visit_scan_loop())
+
+
+@app.on_event("startup")
+async def start_test_event_cleanup():
+    database_url = os.getenv("TEST_EVENT_DATABASE_URL", "").strip()
+    if not database_url:
+        return
+    from database import engine as production_engine
+    from test_event_cleanup import cleanup_loop
+    from test_event_database import make_test_engine, verify_test_database
+
+    isolated = None
+    try:
+        isolated = await asyncio.to_thread(make_test_engine, production_engine, database_url)
+        await asyncio.to_thread(verify_test_database, production_engine, isolated)
+    except Exception:
+        if isolated:
+            isolated.dispose()
+        logging.getLogger(__name__).exception("Test-event cleanup disabled: database configuration or schema is invalid")
+        return
+    app.state.test_event_engine = isolated
+    app.state.test_event_cleanup_task = asyncio.create_task(cleanup_loop(production_engine, isolated))
+    logging.getLogger(__name__).info("Test-event cleanup started")
+
+
+@app.on_event("shutdown")
+async def stop_test_event_cleanup():
+    task = getattr(app.state, "test_event_cleanup_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated:
+        isolated.dispose()
 
 
 @app.on_event("shutdown")
