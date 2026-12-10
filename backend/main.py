@@ -4705,9 +4705,9 @@ def staff_participant(participant: CompetitionParticipant, db, user_db=None):
     return public_data
 
 
-def participant_payment_row(participant: CompetitionParticipant, db):
+def participant_payment_row(participant: CompetitionParticipant, db, user_db=None):
     user = (
-        db.query(User)
+        (user_db if user_db is not None else db).query(User)
         .filter(User.email == participant.user_email)
         .first()
     )
@@ -4736,7 +4736,7 @@ def participant_payment_row(participant: CompetitionParticipant, db):
         )
 
     return {
-        **public_participant(participant, db, include_private=True),
+        **public_participant(participant, db, include_private=True, user_db=user_db),
         "first_name": first_name,
         "last_name": last_name,
         "license_number": license_number,
@@ -13847,7 +13847,14 @@ def get_public_test_event(
 def get_my_test_event_entry(competition_id: int, user: User = Depends(get_current_user)):
     with Session(isolated_test_engine()) as test_db:
         locked_test_event(test_db, competition_id)
-        return get_my_competition_entry(competition_id, user, test_db)
+        result = get_my_competition_entry(competition_id, user, test_db)
+        if result["entry_type"] == "shooter":
+            participant = test_db.query(CompetitionParticipant).filter(
+                CompetitionParticipant.competition_id == competition_id,
+                CompetitionParticipant.user_email == user.email, shooter_entry_filter()
+            ).first()
+            result.update(checked_in=bool(participant.checked_in), paid=bool(participant.paid))
+        return result
 
 
 @app.post("/test-events/{competition_id}/disciplines")
@@ -14144,9 +14151,9 @@ def join_test_event(
         ).count()
         if competition.participant_limit and count >= competition.participant_limit:
             raise HTTPException(status_code=400, detail="Limit uczestników został osiągnięty")
-        now = datetime.now(APP_TIMEZONE).isoformat()
+        total_fee = calculate_total_fee_from_selection(competition, data.disciplines, disciplines, user.club or "", user.catalog_club_id)
         participant = CompetitionParticipant(competition_id=competition.id, user_email=user.email,
-            entry_type="shooter", total_fee="0", checked_in=1, checked_in_at=now, paid=1, paid_at=now)
+            entry_type="shooter", total_fee=total_fee, catalog_club_id=user.catalog_club_id, checked_in=0, paid=0)
         test_db.add(participant)
         test_db.flush()
         for selected in data.disciplines:
@@ -14157,7 +14164,7 @@ def join_test_event(
             test_db.add(entry)
             test_db.flush()
         return {"message": "Zapisano na wydarzenie testowe", "participant_id": participant.id,
-                "entry_type": "shooter", "discipline_ids": ids, "fee": "0"}
+                "entry_type": "shooter", "discipline_ids": ids, "fee": total_fee}
 
 
 @app.delete("/test-events/{competition_id}/leave")
@@ -14709,6 +14716,94 @@ def update_organizer_participant_payment_status(
     }
 
 
+@app.get("/test-events/{competition_id}/payments")
+def get_test_event_payments(competition_id: int, user: User = Depends(get_current_organizer), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db:
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        detail = organizer_competition_detail_row(competition, test_db, db)
+        from test_event_store import event_metadata
+        lifetime = event_metadata().tables["test_event_lifetimes"]
+        expiry = test_db.execute(select(lifetime.c.expires_at).where(lifetime.c.competition_id == competition.id)).scalar_one()
+        detail.update(is_test=True, expires_at=test_event_expiry_iso(expiry))
+        participants = test_db.query(CompetitionParticipant).filter(
+            CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
+        ).all()
+        return {"competition": detail,
+                "participants": [participant_payment_row(participant, test_db, db) for participant in participants]}
+
+
+@app.put("/test-events/{competition_id}/participants/{participant_id}/payments")
+def update_test_event_payment_status(
+    competition_id: int, participant_id: int, data: ParticipantPaymentStatusData,
+    user: User = Depends(get_current_organizer), db=Depends(get_db),
+):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        participant = test_db.query(CompetitionParticipant).filter(
+            CompetitionParticipant.id == participant_id,
+            CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
+        ).with_for_update().first()
+        if participant is None:
+            raise HTTPException(status_code=404, detail="Nie znaleziono zawodnika w tych zawodach")
+        was_confirmed = is_participant_confirmed(participant)
+        vacancies = []
+        if was_confirmed:
+            for assignment in test_db.query(ParticipantDiscipline).filter(ParticipantDiscipline.participant_id == participant.id):
+                discipline = test_db.query(Discipline).filter(Discipline.id == assignment.discipline_id).first()
+                group_number = int(assignment.squad_group_number or 0)
+                position = int(assignment.squad_position or 0)
+                if discipline and is_clay_squad_discipline(discipline) and group_number > 0 and position > 0 and not trap_squad_group_is_locked(trap_squad_group_statuses(discipline, test_db).get(group_number)):
+                    vacancies.append((assignment.discipline_id, group_number, position))
+        now = datetime.now(APP_TIMEZONE).isoformat()
+        if data.checked_in is not None:
+            participant.checked_in = int(data.checked_in)
+            participant.checked_in_at = now if data.checked_in else None
+        if data.paid is not None:
+            participant.paid = int(data.paid)
+            participant.paid_at = now if data.paid else None
+        sync_participant_squad_groups(participant, test_db, reset_existing=not was_confirmed and is_participant_confirmed(participant))
+        if was_confirmed and not is_participant_confirmed(participant):
+            fill_squad_group_vacancies(vacancies, test_db)
+        test_db.flush()
+        return {"message": "Testowy status zawodnika zaktualizowany", "participant": participant_payment_row(participant, test_db, db)}
+
+
+@app.post("/test-events/{competition_id}/participants/{participant_id}/disciplines")
+def add_test_event_participant_discipline(
+    competition_id: int, participant_id: int, data: ParticipantDisciplineAddData,
+    user: User = Depends(get_current_organizer), db=Depends(get_db),
+):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status != "started":
+            raise HTTPException(status_code=400, detail="Dopisywanie konkurencji jest dostępne tylko w trakcie zawodów")
+        participant = test_db.query(CompetitionParticipant).filter(
+            CompetitionParticipant.id == participant_id,
+            CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
+        ).with_for_update().first()
+        if participant is None:
+            raise HTTPException(status_code=404, detail="Nie znaleziono zawodnika w tych zawodach")
+        discipline = test_db.query(Discipline).filter(Discipline.id == data.discipline_id, Discipline.competition_id == competition.id).first()
+        if discipline is None:
+            raise HTTPException(status_code=404, detail="Konkurencja nie istnieje w tych zawodach")
+        if test_db.query(ParticipantDiscipline.id).filter(ParticipantDiscipline.participant_id == participant.id, ParticipantDiscipline.discipline_id == discipline.id).first():
+            raise HTTPException(status_code=400, detail="Zawodnik jest już zapisany do tej konkurencji")
+        if data.ammo_type not in ("own", "club"):
+            raise HTTPException(status_code=400, detail="Wybierz typ amunicji")
+        division, power_factor = normalize_participant_dynamic_fields(data, discipline)
+        previous = parse_price(participant.total_fee or calculate_participant_total_fee(participant, test_db, db))
+        entry = ParticipantDiscipline(participant_id=participant.id, discipline_id=discipline.id,
+                                     ammo_type=data.ammo_type, division=division, power_factor=power_factor)
+        test_db.add(entry)
+        test_db.flush()
+        participant.total_fee = calculate_participant_total_fee(participant, test_db, db)
+        if is_participant_confirmed(participant):
+            assign_squad_group(entry, test_db)
+        test_db.flush()
+        return {"message": "Konkurencja dopisana", "fee_difference": format_money(max(parse_price(participant.total_fee) - previous, Decimal("0"))),
+                "participant": participant_payment_row(participant, test_db, db)}
+
+
 @app.post("/test-events/{competition_id}/virtual-participants")
 def generate_test_participant(
     competition_id: int,
@@ -14760,7 +14855,7 @@ def generate_test_participant(
             competition_id=competition.id, user_email=f"virtual-{identifier}@test.invalid",
             first_name="Wirtualny", last_name=f"Zawodnik {identifier[:8]}",
             license_number="Brak", club="TEST", entry_type="shooter", total_fee="0",
-            checked_in=1, checked_in_at=now, paid=1, paid_at=now,
+            checked_in=0, paid=0,
         )
         db.add(participant)
         db.flush()
@@ -14778,6 +14873,7 @@ def generate_test_participant(
             assign_squad_group(entry, db)
             db.add(entry)
             db.flush()
+        participant.total_fee = calculate_total_fee_from_selection(competition, [JoinDisciplineData(discipline_id=item.id, ammo_type="own") for item in selected], {item.id: item for item in disciplines}, participant.club or "", None)
         return {"participant_id": participant.id, "name": f"{participant.first_name} {participant.last_name}",
                 "discipline_ids": [discipline.id for discipline in selected]}
 

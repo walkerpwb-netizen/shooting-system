@@ -2,9 +2,10 @@
 
 import NextImage from "next/image";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
+import TestEventName from "@/components/TestEventName";
 import QrCodeScanner from "@/components/QrCodeScanner";
 import { apiUrl } from "@/lib/api";
 import { authFetch, getAccessToken, isOrganizer } from "@/lib/auth";
@@ -34,6 +35,7 @@ type CompetitionDiscipline = {
 };
 
 type Competition = {
+  expires_at?: string;
   id: number;
   name: string;
   date: string;
@@ -164,10 +166,11 @@ async function readJsonResponse(response: Response) {
   }
 }
 
-export default function OrganizerPaymentsPage() {
+function OrganizerPaymentsContent() {
   const router = useRouter();
   const params = useParams<{ competitionId: string }>();
   const competitionId = Number(params.competitionId);
+  const testMode = useSearchParams().get("test") === "1";
 
   const [competition, setCompetition] = useState<Competition | null>(null);
   const [participants, setParticipants] = useState<PaymentParticipant[]>([]);
@@ -197,7 +200,7 @@ export default function OrganizerPaymentsPage() {
     async function loadPayments() {
       try {
         const response = await authFetch(
-          apiUrl(`/organizer/competitions/${competitionId}/payments`),
+          apiUrl(testMode ? `/test-events/${competitionId}/payments` : `/organizer/competitions/${competitionId}/payments`),
           {
             headers: {
               Authorization: `Bearer ${token}`,
@@ -222,7 +225,7 @@ export default function OrganizerPaymentsPage() {
     }
 
     loadPayments();
-  }, [competitionId, router]);
+  }, [competitionId, router, testMode]);
 
   const summary = useMemo(() => {
     const totalFee = participants.reduce(
@@ -448,7 +451,7 @@ export default function OrganizerPaymentsPage() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/organizer/competitions/${competitionId}/participants/${participant.id}/disciplines`),
+        apiUrl(`${testMode ? "/test-events" : "/organizer/competitions"}/${competitionId}/participants/${participant.id}/disciplines`),
         {
           method: "POST",
           headers: {
@@ -511,7 +514,7 @@ export default function OrganizerPaymentsPage() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/organizer/competitions/${competitionId}/participants/${participant.id}/payments`),
+        apiUrl(`${testMode ? "/test-events" : "/organizer/competitions"}/${competitionId}/participants/${participant.id}/payments`),
         {
           method: "PUT",
           headers: {
@@ -676,11 +679,11 @@ export default function OrganizerPaymentsPage() {
   }
 
   return (
-    <main className="min-h-screen px-6 py-10">
+    <main className={`min-h-screen px-6 py-10 ${testMode ? "organizer-test-mode" : ""}`}>
       <div className="w-full">
         <div className="mb-8">
           <Link
-            href={`/organizer/${competitionId}`}
+            href={`/organizer/${competitionId}${testMode ? "?test=1" : ""}`}
             className="inline-flex mb-5 bg-red-700 hover:bg-red-600 text-white px-5 py-3 rounded-xl font-bold shadow-lg shadow-red-950/30 transition"
           >
             Wróć do zawodów
@@ -692,11 +695,12 @@ export default function OrganizerPaymentsPage() {
 
           {competition && (
             <p className="text-gray-400">
-              {competition.name} • {competition.date} • {competition.location}
+              {testMode ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name} • {competition.date} • {competition.location}
             </p>
           )}
         </div>
 
+        {testMode && <p className="mb-4 rounded-xl bg-fuchsia-950 p-4 text-white">Tryb testowy: kwoty i statusy opłat służą do ćwiczenia. Uczestnicy nie mają obowiązku wnosić tych opłat.</p>}
         {message && (
           <p className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 text-white mb-6">
             {message}
@@ -814,12 +818,12 @@ export default function OrganizerPaymentsPage() {
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <Link
+                            {testMode ? <span className="text-lg font-black text-white">{participantName(participant)}</span> : <Link
                               href={`/profile/${participant.id}`}
                               className="text-lg font-black text-white transition hover:text-green-300"
                             >
                               {participantName(participant)}
-                            </Link>
+                            </Link>}
                             {isComplete && (
                               <p className="mt-1 text-sm font-bold text-green-400">
                                 Potwierdzony
@@ -1052,12 +1056,12 @@ export default function OrganizerPaymentsPage() {
                         key={participant.id}
                         className="grid grid-cols-[1.5fr_1fr_1.1fr_1.4fr_0.8fr_0.9fr_0.9fr_2.1fr] gap-3 px-3 py-2 items-center text-sm border-b border-zinc-800 last:border-b-0 hover:bg-zinc-800/40"
                       >
-                        <Link
+                        {testMode ? <span className="font-semibold text-white">{participantName(participant)}</span> : <Link
                           href={`/profile/${participant.id}`}
                           className="font-semibold text-white transition hover:text-green-300"
                         >
                           {participantName(participant)}
-                        </Link>
+                        </Link>}
 
                         <p className="text-gray-300">
                           {participant.license_number || "brak"}
@@ -1175,4 +1179,8 @@ export default function OrganizerPaymentsPage() {
       </div>
     </main>
   );
+}
+
+export default function OrganizerPaymentsPage() {
+  return <Suspense fallback={<p>Ładowanie rozliczeń...</p>}><OrganizerPaymentsContent /></Suspense>;
 }

@@ -14,6 +14,8 @@ import { apiUrl } from "@/lib/api";
 import { authFetch, getAuthSnapshot, subscribeToAuthChange } from "@/lib/auth";
 
 type Entry = {
+  checked_in?: boolean;
+  paid?: boolean;
   entry_type: string;
   discipline_ids: number[];
 };

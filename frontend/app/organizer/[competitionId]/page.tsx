@@ -1159,7 +1159,7 @@ function OrganizerCompetitionContent() {
       });
       const data = await response.json();
       if (!response.ok) { setMessage(data.detail || "Nie udało się dodać zawodnika."); return; }
-      setMessage("Dodano zawodnika do wydarzenia testowego bez opłat.");
+      setMessage("Dodano zawodnika do wydarzenia testowego. Opłaty są symulowane.");
       setSelectedParticipant(null); setParticipantMatches([]); setParticipantSearch(""); setSelectedTestDisciplines([]);
       await fetchOrganizerCompetition();
     } catch { setMessage("Błąd połączenia z serwerem."); }
@@ -1601,16 +1601,16 @@ function OrganizerCompetitionContent() {
                   </span>
                 </div>
 
-                {!testMode && <Link
-                  href={`/organizer/${competition.id}/payments`}
+                <Link
+                  href={`/organizer/${competition.id}/payments${testMode ? "?test=1" : ""}`}
                   className="block w-full bg-green-700 hover:bg-green-600 text-white text-center py-3 rounded-xl font-bold mb-4 transition"
                 >
                   Otwórz listę obecności i opłat
-                </Link>}
+                </Link>
                 {testMode && competition.status === "published" && !isTraining && <button type="button" onClick={generateVirtualParticipant} className="mb-4 w-full rounded-xl bg-fuchsia-700 py-3 font-bold text-white">Generuj zawodnika</button>}
                 {testMode && ["published", "started"].includes(competition.status) && <details className="mb-4 rounded-xl border border-fuchsia-300 p-4">
                   <summary className="cursor-pointer font-bold">Dodaj istniejącego zawodnika</summary>
-                  <p className="my-2 text-sm">Wyszukaj aktywną osobę po imieniu i nazwisku. Zapis jest testowy i bezpłatny.</p>
+                  <p className="my-2 text-sm">Wyszukaj aktywną osobę po imieniu i nazwisku. Opłaty są naliczane do testu, bez obowiązku ich wniesienia.</p>
                   <div className="flex gap-2"><input aria-label="Imię i nazwisko zawodnika" value={participantSearch} onChange={(event) => setParticipantSearch(event.target.value)} className="min-w-0 flex-1 rounded border p-2" /><button type="button" disabled={participantBusy} onClick={searchTestParticipants} className="rounded bg-fuchsia-700 px-3 text-white">Szukaj</button></div>
                   {participantMatches.map((participant) => <label key={participant.id} className="mt-2 flex gap-2"><input type="radio" name="test-participant" checked={selectedParticipant === participant.id} onChange={() => setSelectedParticipant(participant.id)} />{participant.display_name}</label>)}
                   {selectedParticipant !== null && <div className="mt-3 space-y-2">

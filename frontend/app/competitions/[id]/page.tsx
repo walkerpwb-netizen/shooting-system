@@ -193,7 +193,7 @@ export default async function CompetitionPage({
               </p>
             )}
 
-            {isTest ? <p>Udział w wydarzeniu testowym jest bezpłatny.</p> : competition.entry_fee ? (
+            {competition.entry_fee ? (
               <p className="text-zinc-700 dark:text-gray-300">
                 Cena startowa: {competition.entry_fee} zł za całe zawody
               </p>
@@ -316,7 +316,7 @@ export default async function CompetitionPage({
                     </p>
                   ) : null}
 
-                  {!isTest && !competition.entry_fee && (
+                  {!competition.entry_fee && (
                     <p className="text-zinc-700 dark:text-gray-300">
                       Cena konkurencji: {discipline.entry_fee || "0"} zł
                     </p>

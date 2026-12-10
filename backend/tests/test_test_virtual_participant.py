@@ -34,7 +34,7 @@ class VirtualParticipantTests(unittest.TestCase):
         with self.primary.begin() as c:
             c.execute(insert(Competition.__table__).values(id=1, name="Real", date="2026-12-10", location="Real", created_by=self.owner.email))
         with self.isolated.begin() as c:
-            c.execute(insert(self.metadata.tables["competitions"]).values(id=1, name="TEST", date="2026-12-10", location="Test", created_by=self.owner.email, status="published"))
+            c.execute(insert(self.metadata.tables["competitions"]).values(id=1, name="TEST", date="2026-12-10", location="Test", created_by=self.owner.email, status="published", entry_fee="50"))
             c.execute(insert(self.metadata.tables["test_event_lifetimes"]).values(competition_id=1, expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
             c.execute(insert(self.metadata.tables["disciplines"]).values(id=1, competition_id=1, name="IPSC", scoring_type="points", discipline_type="ipsc-pistol", shots_count=10))
 
@@ -45,14 +45,14 @@ class VirtualParticipantTests(unittest.TestCase):
         self.primary.dispose()
         self.directory.cleanup()
 
-    def test_creates_confirmed_virtual_shooter_only_in_test_database(self):
+    def test_creates_unconfirmed_virtual_shooter_only_in_test_database(self):
         result = main.generate_test_participant(1, self.owner)
         self.assertEqual(result["discipline_ids"], [1])
         with self.isolated.connect() as c:
             participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
             entry = c.execute(select(self.metadata.tables["participant_disciplines"])).mappings().one()
             self.assertTrue(participant["user_email"].endswith("@test.invalid"))
-            self.assertEqual((participant["checked_in"], participant["paid"], participant["total_fee"]), (1, 1, "0"))
+            self.assertEqual((participant["checked_in"], participant["paid"], participant["total_fee"]), (0, 0, "50.00"))
             self.assertIn(entry["division"], main.DYNAMIC_DISCIPLINE_DIVISIONS["ipsc-pistol"])
             self.assertEqual(entry["power_factor"], "minor")
         with self.primary.connect() as c:
@@ -94,8 +94,10 @@ class VirtualParticipantTests(unittest.TestCase):
             c.execute(self.metadata.tables["disciplines"].update().values(
                 discipline_type="trap", clay_variant="trap-25", clay_series_count=1, shots_count=25
             ))
-        for _ in range(7):
-            main.generate_test_participant(1, self.owner)
+        with sessionmaker(bind=self.primary)() as primary_db:
+            for _ in range(7):
+                result = main.generate_test_participant(1, self.owner)
+                main.update_test_event_payment_status(1, result["participant_id"], main.ParticipantPaymentStatusData(checked_in=True, paid=True), self.owner, primary_db)
         with self.isolated.connect() as c:
             table = self.metadata.tables["participant_disciplines"]
             positions = c.execute(select(table.c.squad_group_number, table.c.squad_position)).all()

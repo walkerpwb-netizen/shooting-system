@@ -403,7 +403,7 @@ export default function JoinCompetitionPanel({
   const waitingForOrganizerApproval = Boolean(
     competitionStatus === "started"
     && currentEntryType === "shooter"
-    && !currentUserParticipant
+    && (isTest ? !(participation?.entry?.checked_in && participation?.entry?.paid) : !currentUserParticipant)
   );
   const participantLimitReached = Boolean(
     participantLimit
@@ -574,7 +574,7 @@ export default function JoinCompetitionPanel({
       });
       showNotice(
         competitionStatus === "started"
-          ? "Zgłoszenie przyjęte. Pojawisz się na liście po potwierdzeniu udziału i opłaty przez organizatora."
+          ? isTest ? "Zgłoszenie testowe przyjęte. Pojawisz się na liście po testowym potwierdzeniu obecności i opłaty; nie musisz jej wnosić." : "Zgłoszenie przyjęte. Pojawisz się na liście po potwierdzeniu udziału i opłaty przez organizatora."
           : eventLabels.joinedMessage
       );
     } catch (error) {
@@ -726,7 +726,7 @@ export default function JoinCompetitionPanel({
           <h3 className="font-bold">
             {eventLabels.joinTitle}
           </h3>
-          {isTest && <p className="font-bold">To wydarzenie testowe. Udział fizyczny ani opłata nie są wymagane.</p>}
+          {isTest && <p className="font-bold">To wydarzenie testowe. Wyświetlane opłaty są naliczane dla testu; nie masz obowiązku ich wnosić ani uczestniczyć fizycznie.</p>}
 
           {!noDisciplineTraining && (
           <div className="space-y-4">
@@ -840,8 +840,8 @@ export default function JoinCompetitionPanel({
                       )}
 
                       <p className="text-sm text-zinc-600 dark:text-gray-400">
-                        Opłata za udział: {isTest ? "0" : competitionEntryFee || discipline.entry_fee || "0"} zł
-                        {!isTest && getAmmoType(discipline.id) === "club" && (() => {
+                        Opłata za udział: {competitionEntryFee || discipline.entry_fee || "0"} zł
+                        {getAmmoType(discipline.id) === "club" && (() => {
                           const clayTargetsCount = getClayTargetsCount(discipline);
                           const ammoAndClayFee = parsePrice(discipline.ammo_price) * discipline.shots_count
                             + parsePrice(discipline.clay_price || "") * clayTargetsCount;
@@ -854,13 +854,13 @@ export default function JoinCompetitionPanel({
                         })()}
                       </p>
 
-                      {!isTest && configuredClubDiscountClubName && clubDiscountScope === "discipline" && (
+                      {configuredClubDiscountClubName && clubDiscountScope === "discipline" && (
                         <p className="text-sm font-semibold text-green-700 dark:text-green-300">
                           Rabat klubowy {configuredClubDiscountClubName}: -{parsePrice(clubDiscountAmount).toFixed(2)} zł za tę konkurencję.
                         </p>
                       )}
 
-                      {!isTest && !configuredClubDiscountClubName && poroninClubDiscountApplies() && (
+                      {!configuredClubDiscountClubName && poroninClubDiscountApplies() && (
                         <p className="text-sm font-semibold text-green-700 dark:text-green-300">
                           Rabat klubowy KŻR Warka: -{SPECIAL_PORONIN_DISCIPLINE_DISCOUNT} zł za tę konkurencję.
                         </p>
@@ -879,10 +879,10 @@ export default function JoinCompetitionPanel({
             </p>
 
             <p className="text-5xl font-black text-red-800 dark:text-red-500">
-              {isTest ? "0.00" : totalFee.toFixed(2)} zł
+              {totalFee.toFixed(2)} zł
             </p>
 
-            {!isTest && clubDiscount > 0 && (
+            {clubDiscount > 0 && (
               <p className="mt-2 font-semibold text-green-700 dark:text-green-300">
                 Uwzględniono rabat klubowy: -{clubDiscount.toFixed(2)} zł.
               </p>
@@ -932,7 +932,7 @@ export default function JoinCompetitionPanel({
 
           {waitingForOrganizerApproval ? (
             <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-4 text-yellow-800 dark:border-yellow-700 dark:bg-yellow-950/30 dark:text-yellow-100">
-              Zgłoszenie przyjęte. Pojawisz się na liście po potwierdzeniu udziału i opłaty przez organizatora.
+              {isTest ? "Zgłoszenie testowe przyjęte. Pojawisz się na liście po testowym potwierdzeniu obecności i opłaty; nie musisz jej wnosić." : "Zgłoszenie przyjęte. Pojawisz się na liście po potwierdzeniu udziału i opłaty przez organizatora."}
             </div>
           ) : authStatePending ? (
             <button

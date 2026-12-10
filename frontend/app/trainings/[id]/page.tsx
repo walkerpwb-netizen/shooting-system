@@ -197,7 +197,7 @@ export default async function TrainingPage({
             )}
 
             <p className="text-zinc-700 dark:text-gray-300">
-              Cena udziału: {isTest ? "0 zł (wydarzenie testowe)" : training.entry_fee ? `${training.entry_fee} zł` : "nie podano"}
+              Cena udziału: {training.entry_fee ? `${training.entry_fee} zł` : "nie podano"}
             </p>
 
             {training.participant_limit && (
@@ -318,7 +318,7 @@ export default async function TrainingPage({
                     </p>
                   ) : null}
 
-                  {!isTest && !training.entry_fee && (
+                  {!training.entry_fee && (
                     <p className="text-zinc-700 dark:text-gray-300">
                       Cena bloku: {discipline.entry_fee || "0"} zł
                     </p>

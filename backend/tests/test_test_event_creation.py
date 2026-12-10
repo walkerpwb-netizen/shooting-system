@@ -220,6 +220,7 @@ class TestEventCreationTests(unittest.TestCase):
             main.invite_test_event_judge(event_id, invitation, self.owner, self.db)
         main.publish_test_event(event_id, self.owner)
         virtual = main.generate_test_participant(event_id, self.owner)
+        main.update_test_event_payment_status(event_id, virtual["participant_id"], main.ParticipantPaymentStatusData(checked_in=True, paid=True), self.owner, self.db)
         main.start_test_event(event_id, self.owner)
         listed = main.get_judge_test_events(judge)
         self.assertEqual((len(listed), listed[0]["id"], listed[0]["is_test"]), (1, event_id, True))
@@ -258,14 +259,14 @@ class TestEventCreationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection), shooter)
         result = main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection, test_acknowledged=True), shooter)
-        self.assertEqual((result["fee"], result["discipline_ids"]), ("0", [discipline_id]))
+        self.assertEqual((result["fee"], result["discipline_ids"]), ("100.00", [discipline_id]))
         self.assertEqual(main.get_my_test_event_entry(event_id, shooter)["discipline_ids"], [discipline_id])
         public = main.get_public_test_event(event_id, None, self.db)
         self.assertEqual(public["participants"][0]["first_name"], "Jan")
         self.assertEqual(public["participants"][0]["user_email"], "")
         with self.isolated.connect() as c:
             participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
-            self.assertEqual((participant["user_email"], participant["total_fee"]), (shooter.email, "0"))
+            self.assertEqual((participant["user_email"], participant["total_fee"]), (shooter.email, "100.00"))
         self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
         with self.assertRaises(HTTPException):
             main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection, test_acknowledged=True), shooter)
@@ -290,8 +291,37 @@ class TestEventCreationTests(unittest.TestCase):
         selection = main.JoinCompetitionData(disciplines=[main.JoinDisciplineData(discipline_id=discipline_id, ammo_type="own")])
         with self.assertRaises(HTTPException):
             main.add_real_test_event_participant(event_id, shooter.id, selection, User(email="other@example.test", role="organizer"), self.db)
-        self.assertEqual(main.add_real_test_event_participant(event_id, shooter.id, selection, self.owner, self.db)["fee"], "0")
+        self.assertEqual(main.add_real_test_event_participant(event_id, shooter.id, selection, self.owner, self.db)["fee"], "0.00")
         self.assertEqual(main.get_my_test_event_entry(event_id, shooter)["discipline_ids"], [discipline_id])
+        self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
+
+    def test_test_payment_simulates_normal_fees_and_changes_only_test_records(self):
+        shooter = User(email="fees@example.test", first_name="Jan", last_name="Kowalski", role="shooter",
+                       is_active=1, birth_date="1990-01-01", voivodeship="mazowieckie", no_club=1, no_license=1)
+        self.db.add(shooter)
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(entry_fee="100"), None, self.owner, self.db)["competition_id"]
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m", scoring_type="points",
+                                         shots_count=10, ammo_type="club", ammo_price="2")
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        second = main.DisciplineData(name="Druga", description="", discipline_type="pistol-air-10m", scoring_type="points",
+                                     shots_count=5, ammo_type="club", ammo_price="3")
+        second_id = main.add_test_event_discipline(event_id, second, self.owner)["discipline_id"]
+        main.publish_test_event(event_id, self.owner)
+        selection = [main.JoinDisciplineData(discipline_id=discipline_id, ammo_type="club")]
+        participant = main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection, test_acknowledged=True), shooter)
+        self.assertEqual(participant["fee"], "120.00")
+        listing = main.get_test_event_payments(event_id, self.owner, self.db)
+        self.assertEqual((listing["participants"][0]["total_fee"], listing["participants"][0]["paid"], listing["participants"][0]["checked_in"]), ("120.00", False, False))
+        with self.assertRaises(HTTPException):
+            main.update_test_event_payment_status(event_id, participant["participant_id"], main.ParticipantPaymentStatusData(paid=True), User(email="other@example.test", role="organizer"), self.db)
+        updated = main.update_test_event_payment_status(event_id, participant["participant_id"], main.ParticipantPaymentStatusData(paid=True, checked_in=True), self.owner, self.db)
+        self.assertTrue(updated["participant"]["paid"] and updated["participant"]["checked_in"])
+        entry = main.get_my_test_event_entry(event_id, shooter)
+        self.assertTrue(entry["paid"] and entry["checked_in"])
+        main.start_test_event(event_id, self.owner)
+        extra = main.add_test_event_participant_discipline(event_id, participant["participant_id"], main.ParticipantDisciplineAddData(discipline_id=second_id, ammo_type="club"), self.owner, self.db)
+        self.assertEqual((extra["fee_difference"], extra["participant"]["total_fee"]), ("15.00", "135.00"))
         self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
 
     def test_judge_can_score_a_dynamic_stage_without_changing_real_results(self):
