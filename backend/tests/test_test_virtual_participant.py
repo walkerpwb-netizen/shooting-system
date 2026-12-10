@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine, insert, select
@@ -52,12 +53,23 @@ class VirtualParticipantTests(unittest.TestCase):
             participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
             entry = c.execute(select(self.metadata.tables["participant_disciplines"])).mappings().one()
             self.assertTrue(participant["user_email"].endswith("@test.invalid"))
+            self.assertRegex(participant["license_number"], r"^TEST-[0-9A-F]{7}$")
             self.assertEqual((participant["checked_in"], participant["paid"], participant["total_fee"]), (0, 0, "50.00"))
             self.assertIn(entry["division"], main.DYNAMIC_DISCIPLINE_DIVISIONS["ipsc-pistol"])
             self.assertEqual(entry["power_factor"], "minor")
         with self.primary.connect() as c:
             self.assertEqual(c.execute(select(Competition.__table__.c.name)).scalar_one(), "Real")
             self.assertEqual(c.execute(select(main.CompetitionParticipant.__table__)).all(), [])
+
+    def test_generated_license_numbers_use_random_identifiers(self):
+        identifiers = [UUID("12345678-0000-4000-8000-000000000000"), UUID("abcdef01-0000-4000-8000-000000000000")]
+        with patch.object(main, "uuid4", side_effect=identifiers):
+            main.generate_test_participant(1, self.owner)
+            main.generate_test_participant(1, self.owner)
+        with self.isolated.connect() as c:
+            participants = self.metadata.tables["competition_participants"]
+            licenses = c.execute(select(participants.c.license_number).order_by(participants.c.id)).scalars().all()
+        self.assertEqual(licenses, ["TEST-1234567", "TEST-ABCDEF0"])
 
     def test_rejects_other_organizer_expired_event_and_full_event(self):
         with self.assertRaises(HTTPException) as denied:

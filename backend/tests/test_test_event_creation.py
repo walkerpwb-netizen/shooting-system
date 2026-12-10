@@ -315,16 +315,24 @@ class TestEventCreationTests(unittest.TestCase):
         sheet = load_workbook(BytesIO(excel.body)).active
         self.assertEqual(sheet.title, "Pistolet")
         self.assertEqual(sheet["F2"].value, 95)
+        self.assertRegex(sheet["E2"].value, r"^TEST-[0-9A-F]{7}$")
         officials = main.PzssCommuniqueOfficials(technical_delegate="Jan Nowak", rts_chair="Anna Kowalska")
         with self.isolated.begin() as c:
             c.execute(self.metadata.tables["pzss_communiques"].insert().values(competition_id=event_id, pdf=b"%PDF-old-format"))
         with self.assertRaises(HTTPException) as obsolete:
             main.get_test_event_pzss_pdf(event_id, self.owner)
         self.assertEqual(obsolete.exception.status_code, 409)
-        with patch.object(main, "build_test_results_template_pdf", wraps=main.build_test_results_template_pdf) as build:
+        drawn_text = []
+        original_draw_text = main.ImageDraw.ImageDraw.text
+        def record_text(draw, xy, text, *args, **kwargs):
+            drawn_text.append(str(text))
+            return original_draw_text(draw, xy, text, *args, **kwargs)
+        with patch.object(main.ImageDraw.ImageDraw, "text", autospec=True, side_effect=record_text), \
+             patch.object(main, "build_test_results_template_pdf", wraps=main.build_test_results_template_pdf) as build:
             report = main.generate_test_event_pzss_pdf(event_id, officials, self.owner, self.db)
             self.assertFalse(build.call_args.kwargs["test_mode"])
             self.assertTrue(build.call_args.kwargs["pzss_license_only"])
+        self.assertIn(sheet["E2"].value, drawn_text)
         self.assertTrue(report.body.startswith(b"%PDF"))
         self.assertEqual(main.get_test_event_pzss_pdf(event_id, self.owner).body, report.body)
         self.assertEqual(self.db.query(main.PzssCommunique).count(), 0)

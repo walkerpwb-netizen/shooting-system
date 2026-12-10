@@ -14974,7 +14974,7 @@ def generate_test_participant(
         participant = CompetitionParticipant(
             competition_id=competition.id, user_email=f"virtual-{identifier}@test.invalid",
             first_name="Wirtualny", last_name=f"Zawodnik {identifier[:8]}",
-            license_number="Brak", club="TEST", entry_type="shooter", total_fee="0",
+            license_number=f"TEST-{identifier[:7].upper()}", club="TEST", entry_type="shooter", total_fee="0",
             checked_in=0, paid=0,
         )
         db.add(participant)
