@@ -243,11 +243,6 @@ function OrganizerCompetitionContent() {
   const testMode = useSearchParams().get("test") === "1";
 
   const [competition, setCompetition] = useState<Competition | null>(null);
-  const [participantSearch, setParticipantSearch] = useState("");
-  const [participantMatches, setParticipantMatches] = useState<{id: number; display_name: string}[]>([]);
-  const [selectedParticipant, setSelectedParticipant] = useState<number | null>(null);
-  const [selectedTestDisciplines, setSelectedTestDisciplines] = useState<number[]>([]);
-  const [participantBusy, setParticipantBusy] = useState(false);
   const isTraining = competition?.event_type === "training";
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1130,42 +1125,6 @@ function OrganizerCompetitionContent() {
     ? getDirectionsHref(competition.latitude as number, competition.longitude as number)
     : "";
 
-  async function searchTestParticipants() {
-    if (!competition || !testMode) return;
-    setParticipantBusy(true);
-    try {
-      const response = await authFetch(apiUrl(`/test-events/${competition.id}/participants/search?query=${encodeURIComponent(participantSearch.trim())}`));
-      const data = await response.json();
-      if (!response.ok) { setMessage(data.detail || "Nie udało się wyszukać zawodnika."); return; }
-      setParticipantMatches(data);
-      setSelectedParticipant(null);
-      if (!data.length) setMessage("Nie znaleziono zawodnika z aktywnym, kompletnym profilem.");
-    } catch { setMessage("Błąd połączenia z serwerem."); }
-    finally { setParticipantBusy(false); }
-  }
-
-  async function addTestParticipant() {
-    if (!competition || !testMode || selectedParticipant === null) return;
-    if (!isTraining && !selectedTestDisciplines.length) { setMessage("Wybierz co najmniej jedną konkurencję."); return; }
-    setParticipantBusy(true);
-    try {
-      const disciplines = competition.disciplines.filter((discipline) => selectedTestDisciplines.includes(discipline.id)).map((discipline) => ({
-        discipline_id: discipline.id, ammo_type: "own",
-        division: discipline.fixed_division || (isDynamicStageDisciplineType(discipline.discipline_type) ? getDynamicDisciplineDivisions(discipline.discipline_type)[0] || "" : ""),
-        power_factor: discipline.fixed_power_factor || (isDynamicStageDisciplineType(discipline.discipline_type) ? "minor" : ""),
-      }));
-      const response = await authFetch(apiUrl(`/test-events/${competition.id}/participants/${selectedParticipant}`), {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ disciplines }),
-      });
-      const data = await response.json();
-      if (!response.ok) { setMessage(data.detail || "Nie udało się dodać zawodnika."); return; }
-      setMessage("Dodano zawodnika do wydarzenia testowego. Opłaty są symulowane.");
-      setSelectedParticipant(null); setParticipantMatches([]); setParticipantSearch(""); setSelectedTestDisciplines([]);
-      await fetchOrganizerCompetition();
-    } catch { setMessage("Błąd połączenia z serwerem."); }
-    finally { setParticipantBusy(false); }
-  }
-
   async function generateVirtualParticipant() {
     if (!competition || !testMode) return;
     try {
@@ -1608,18 +1567,6 @@ function OrganizerCompetitionContent() {
                   Otwórz listę obecności i opłat
                 </Link>
                 {testMode && competition.status === "published" && !isTraining && <button type="button" onClick={generateVirtualParticipant} className="mb-4 w-full rounded-xl bg-fuchsia-700 py-3 font-bold text-white">Generuj zawodnika</button>}
-                {testMode && ["published", "started"].includes(competition.status) && <details className="mb-4 rounded-xl border border-fuchsia-300 p-4">
-                  <summary className="cursor-pointer font-bold">Dodaj istniejącego zawodnika</summary>
-                  <p className="my-2 text-sm">Wyszukaj aktywną osobę po imieniu i nazwisku. Opłaty są naliczane do testu, bez obowiązku ich wniesienia.</p>
-                  <div className="flex gap-2"><input aria-label="Imię i nazwisko zawodnika" value={participantSearch} onChange={(event) => setParticipantSearch(event.target.value)} className="min-w-0 flex-1 rounded border p-2" /><button type="button" disabled={participantBusy} onClick={searchTestParticipants} className="rounded bg-fuchsia-700 px-3 text-white">Szukaj</button></div>
-                  {participantMatches.map((participant) => <label key={participant.id} className="mt-2 flex gap-2"><input type="radio" name="test-participant" checked={selectedParticipant === participant.id} onChange={() => setSelectedParticipant(participant.id)} />{participant.display_name}</label>)}
-                  {selectedParticipant !== null && <div className="mt-3 space-y-2">
-                    {competition.disciplines.map((discipline) => <label key={discipline.id} className="flex gap-2"><input type="checkbox" checked={selectedTestDisciplines.includes(discipline.id)} onChange={(event) => setSelectedTestDisciplines((current) => event.target.checked ? [...current, discipline.id] : current.filter((id) => id !== discipline.id))} />{discipline.name}</label>)}
-                    {competition.disciplines.some((discipline) => selectedTestDisciplines.includes(discipline.id) && isDynamicStageDisciplineType(discipline.discipline_type)) && <p className="text-sm">W konkurencjach dynamicznych użyta zostanie pierwsza dostępna dywizja i Minor, o ile nie ustawiono wartości stałych.</p>}
-                    <button type="button" disabled={participantBusy} onClick={addTestParticipant} className="w-full rounded bg-fuchsia-700 p-2 font-bold text-white">Dodaj do wydarzenia testowego</button>
-                  </div>}
-                </details>}
-
                 {!testMode && !isTraining && canViewCompetitionResults(competition.status) && (
                   <Link
                     href={`/organizer/${competition.id}/results`}
