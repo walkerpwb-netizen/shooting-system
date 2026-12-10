@@ -83,6 +83,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import unicodedata
 from urllib.parse import urlencode
 from pathlib import Path
@@ -13215,6 +13216,102 @@ def create_competition(
         "competition_id": competition.id,
     }
 
+
+
+@app.post("/test-events")
+def create_isolated_test_event(
+    data: CompetitionData,
+    admin_club_id: Optional[int] = None,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    """Create a draft in the test database, using accounts and catalogs read-only."""
+    from database import engine as production_engine
+    from test_event_store import assert_separate_databases, create_test_event, event_metadata
+
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated is None:
+        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
+    assert_separate_databases(production_engine, isolated)
+    event_type = normalize_competition_event_type(data.event_type)
+    training = event_type == TRAINING_EVENT_TYPE
+    range_entry = selected_competition_range(data, db, required=True) if not training else None
+    validate_competition_coordinates(data)
+    description = validate_competition_description(data)
+    organizer = admin_context_organizer(user, admin_club_id, db)
+    if data.participant_limit is not None and data.participant_limit <= 0:
+        raise HTTPException(status_code=400, detail="Limit zawodników musi być większy od zera")
+    deadline = validate_competition_registration_settings(data)
+    if not has_role(organizer, "admin") and not normalize_text(organizer.organizer_name or ""):
+        raise HTTPException(status_code=400, detail="Uzupełnij nazwę organizatora w profilu")
+    if not training and not is_approved_pzss_club(organizer) and data.requires_licensed_judge is None:
+        raise HTTPException(status_code=400, detail="Wybierz, czy zawody wymagają licencjonowanego sędziego PZSS")
+    # Validate uploaded images without creating long-lived public files.
+    with tempfile.TemporaryDirectory(prefix="test-event-logo-") as directory:
+        for logo in (data.organizer_logo, data.sponsor_logo):
+            if logo.startswith("data:"):
+                try:
+                    materialize_event_logo(logo, Path(directory))
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+    discount = normalize_competition_club_discount(data, db)
+    values = {
+        "name": data.name, "event_type": event_type, "description": description, "date": data.date,
+        "location": range_entry.name if range_entry else data.location,
+        "shooting_range_id": range_entry.id if range_entry else None,
+        "latitude": range_entry.latitude if range_entry else data.latitude,
+        "longitude": range_entry.longitude if range_entry else data.longitude,
+        "entry_fee": data.entry_fee, "organizer_full_name": organizer_display_name(organizer),
+        "organizer_logo": data.organizer_logo, "sponsors": data.sponsors, "sponsor_logo": data.sponsor_logo,
+        "participant_limit": data.participant_limit, "registration_deadline": deadline,
+        "min_participants": data.min_participants, "pzss_license_calendar": 0,
+        "requires_licensed_judge": int(not training and (is_approved_pzss_club(organizer) or bool(data.requires_licensed_judge))),
+        **discount, "status": "draft", "created_by": organizer.email,
+    }
+    try:
+        with isolated.begin() as connection:
+            event_id, expires_at = create_test_event(connection, event_metadata(), values)
+    except ValueError as exc:
+        if str(exc) in ("Invalid event date", "Event date must fall within the 48-hour test period"):
+            detail = "Wybierz datę wydarzenia mieszczącą się w ciągu najbliższych 48 godzin"
+        else:
+            detail = "Podaj nazwę wydarzenia testowego"
+        raise HTTPException(status_code=400, detail=detail) from exc
+    return {"competition_id": event_id, "is_test": True, "expires_at": expires_at.isoformat(),
+            "message": "Wydarzenie testowe utworzone"}
+
+
+@app.delete("/test-events/{competition_id}")
+def delete_isolated_test_event(
+    competition_id: int,
+    user: User = Depends(get_current_organizer),
+):
+    """Delete an owned test event and its dependencies regardless of status."""
+    from database import engine as production_engine
+    from test_event_store import assert_separate_databases, delete_event, event_metadata
+
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated is None:
+        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
+    assert_separate_databases(production_engine, isolated)
+    metadata = event_metadata()
+    lifetime = metadata.tables["test_event_lifetimes"]
+    competition = metadata.tables["competitions"]
+    with isolated.begin() as connection:
+        exists = connection.execute(select(lifetime.c.competition_id).where(
+            lifetime.c.competition_id == competition_id
+        ).with_for_update()).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+        owner = connection.execute(select(competition.c.created_by).where(
+            competition.c.id == competition_id
+        ).with_for_update()).scalar_one_or_none()
+        if owner is None:
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+        if owner != user.email and not has_role(user, "admin"):
+            raise HTTPException(status_code=403, detail="Brak dostępu")
+        delete_event(connection, metadata, competition_id)
+    return {"message": "Wydarzenie testowe usunięte"}
 
 
 class PublicOrganizerSettings(BaseModel):
