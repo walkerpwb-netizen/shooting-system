@@ -712,6 +712,10 @@ class JoinCompetitionData(BaseModel):
     entry_type: str = "shooter"
 
 
+class JoinTestEventData(JoinCompetitionData):
+    test_acknowledged: bool = False
+
+
 class CancelCompetitionData(BaseModel):
     notify_participants: bool = False
     cancellation_reason: str = ""
@@ -4625,9 +4629,10 @@ def public_participant(
     participant: CompetitionParticipant,
     db,
     include_private: bool = False,
+    user_db=None,
 ):
     user = (
-        db.query(User)
+        (user_db if user_db is not None else db).query(User)
         .filter(User.email == participant.user_email)
         .first()
     )
@@ -4650,7 +4655,7 @@ def public_participant(
         "id": participant.id,
         "user_email": participant.user_email if include_private else "",
         "entry_type": participant.entry_type or "shooter",
-        "total_fee": participant.total_fee or calculate_participant_total_fee(participant, db),
+        "total_fee": participant.total_fee or calculate_participant_total_fee(participant, db, user_db),
         "first_name": first_name,
         "last_name": last_name,
         "license_number": license_number if include_private else "",
@@ -4691,8 +4696,8 @@ def public_shooter_participants(competition: Competition, db):
     return query.all()
 
 
-def staff_participant(participant: CompetitionParticipant, db):
-    public_data = public_participant(participant, db, include_private=True)
+def staff_participant(participant: CompetitionParticipant, db, user_db=None):
+    public_data = public_participant(participant, db, include_private=True, user_db=user_db)
     public_data["is_head_judge"] = bool(participant.is_head_judge)
     public_data["checked_in"] = bool(participant.checked_in)
     public_data["paid"] = bool(participant.paid)
@@ -5787,7 +5792,7 @@ def calculate_total_fee_from_selection(
     return format_money(base_fee - discount + ammo_fee)
 
 
-def calculate_participant_total_fee(participant: CompetitionParticipant, db):
+def calculate_participant_total_fee(participant: CompetitionParticipant, db, user_db=None):
     if (participant.entry_type or "shooter") != "shooter":
         return "0.00"
 
@@ -5816,7 +5821,7 @@ def calculate_participant_total_fee(participant: CompetitionParticipant, db):
     }
 
     participant_user = (
-        db.query(User)
+        (user_db if user_db is not None else db).query(User)
         .filter(User.email == participant.user_email)
         .first()
     )
@@ -6853,7 +6858,7 @@ def recalculate_stage_results(stage: CompetitionStage, db):
         score.updated_at = current_timestamp()
 
 
-def dynamic_final_classification(competition_id: int, discipline_id: int, db):
+def dynamic_final_classification(competition_id: int, discipline_id: int, db, user_db=None):
     stages = (
         db.query(CompetitionStage)
         .filter(
@@ -6899,7 +6904,7 @@ def dynamic_final_classification(competition_id: int, discipline_id: int, db):
             "competitor_id": competitor_id,
             "participant_id": competitor_id,
             "shooter": (
-                participant_result_display_name(public_participant(participant, db, include_private=True))
+                participant_result_display_name(public_participant(participant, db, include_private=True, user_db=user_db))
                 if participant
                 else ""
             ),
@@ -6930,8 +6935,8 @@ def dynamic_final_classification(competition_id: int, discipline_id: int, db):
     return rows
 
 
-def update_dynamic_discipline_results(competition_id: int, discipline_id: int, judge_email: str, db):
-    classification = dynamic_final_classification(competition_id, discipline_id, db)
+def update_dynamic_discipline_results(competition_id: int, discipline_id: int, judge_email: str, db, user_db=None):
+    classification = dynamic_final_classification(competition_id, discipline_id, db, user_db)
 
     # Use a consistent write order when multiple judges save different stages.
     for row in sorted(classification, key=lambda item: item["competitor_id"]):
@@ -10183,6 +10188,8 @@ def public_competition_detail_row(
     competition: Competition,
     current_user: Optional[User] = Depends(get_optional_current_user),
     db=Depends(get_db),
+    user_db=None,
+    is_test=False,
 ):
     if competition.status == "cancelled" and (
         not current_user or not can_manage_competition(current_user, competition)
@@ -10213,10 +10220,10 @@ def public_competition_detail_row(
         "longitude": competition.longitude,
         "entry_fee": competition.entry_fee or "",
         "organizer_full_name": competition.organizer_full_name or "",
-        "public_organizer_id": public_organizer_id_for_event(competition, db),
-        "organizer_logo": materialize_event_logo(competition.organizer_logo or "", EVENT_LOGO_DIR),
+        "public_organizer_id": None if is_test else public_organizer_id_for_event(competition, db),
+        "organizer_logo": (competition.organizer_logo or "") if is_test else materialize_event_logo(competition.organizer_logo or "", EVENT_LOGO_DIR),
         "sponsors": competition.sponsors or "",
-        "sponsor_logo": materialize_event_logo(competition.sponsor_logo or "", EVENT_LOGO_DIR),
+        "sponsor_logo": (competition.sponsor_logo or "") if is_test else materialize_event_logo(competition.sponsor_logo or "", EVENT_LOGO_DIR),
         "participant_limit": competition.participant_limit,
         "registration_deadline": getattr(competition, "registration_deadline", None),
         "min_participants": getattr(competition, "min_participants", None),
@@ -10226,7 +10233,7 @@ def public_competition_detail_row(
         "status": competition.status,
         "disciplines": disciplines,
         "participants": [
-            public_participant(participant, db, include_private=include_private)
+            public_participant(participant, db, include_private=include_private, user_db=user_db)
             for participant in participants
         ],
     }
@@ -13218,27 +13225,12 @@ def create_competition(
 
 
 
-@app.post("/test-events")
-def create_isolated_test_event(
-    data: CompetitionData,
-    admin_club_id: Optional[int] = None,
-    user: User = Depends(get_current_organizer),
-    db=Depends(get_db),
-):
-    """Create a draft in the test database, using accounts and catalogs read-only."""
-    from database import engine as production_engine
-    from test_event_store import assert_separate_databases, create_test_event, event_metadata
-
-    isolated = getattr(app.state, "test_event_engine", None)
-    if isolated is None:
-        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
-    assert_separate_databases(production_engine, isolated)
+def test_event_values(data: CompetitionData, organizer: User, db):
     event_type = normalize_competition_event_type(data.event_type)
     training = event_type == TRAINING_EVENT_TYPE
     range_entry = selected_competition_range(data, db, required=True) if not training else None
     validate_competition_coordinates(data)
     description = validate_competition_description(data)
-    organizer = admin_context_organizer(user, admin_club_id, db)
     if data.participant_limit is not None and data.participant_limit <= 0:
         raise HTTPException(status_code=400, detail="Limit zawodników musi być większy od zera")
     deadline = validate_competition_registration_settings(data)
@@ -13255,7 +13247,7 @@ def create_isolated_test_event(
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
     discount = normalize_competition_club_discount(data, db)
-    values = {
+    return {
         "name": data.name, "event_type": event_type, "description": description, "date": data.date,
         "location": range_entry.name if range_entry else data.location,
         "shooting_range_id": range_entry.id if range_entry else None,
@@ -13268,6 +13260,21 @@ def create_isolated_test_event(
         "requires_licensed_judge": int(not training and (is_approved_pzss_club(organizer) or bool(data.requires_licensed_judge))),
         **discount, "status": "draft", "created_by": organizer.email,
     }
+
+
+@app.post("/test-events")
+def create_isolated_test_event(
+    data: CompetitionData,
+    admin_club_id: Optional[int] = None,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    """Create a draft in the test database, using accounts and catalogs read-only."""
+    from test_event_store import create_test_event, event_metadata
+
+    isolated = isolated_test_engine()
+    organizer = admin_context_organizer(user, admin_club_id, db)
+    values = test_event_values(data, organizer, db)
     try:
         with isolated.begin() as connection:
             event_id, expires_at = create_test_event(connection, event_metadata(), values)
@@ -13433,7 +13440,7 @@ def get_my_competitions(
     ]
 
 
-def organizer_competition_detail_row(competition: Competition, db):
+def organizer_competition_detail_row(competition: Competition, db, user_db=None):
     disciplines = (
         db.query(Discipline)
         .filter(Discipline.competition_id == competition.id)
@@ -13552,11 +13559,11 @@ def organizer_competition_detail_row(competition: Competition, db):
             for discipline in disciplines
         ],
         "participants": [
-            staff_participant(participant, db)
+            staff_participant(participant, db, user_db)
             for participant in participants
         ],
         "judges": [
-            staff_participant(judge, db)
+            staff_participant(judge, db, user_db)
             for judge in judges
         ],
         "judge_invitations": [
@@ -13583,11 +13590,13 @@ def organizer_competition_detail_row(competition: Competition, db):
                     judges_by_email[invitation.judge_email],
                     db,
                     include_private=True,
+                    user_db=user_db,
                 )["display_name"],
                 "judge_license_number": public_participant(
                     judges_by_email[invitation.judge_email],
                     db,
                     include_private=True,
+                    user_db=user_db,
                 )["judge_license_number"],
             }
             for invitation in judge_invitations
@@ -13623,6 +13632,520 @@ def get_organizer_competition(
         )
 
     return organizer_competition_detail_row(competition, db)
+
+
+def test_event_expiry_iso(expiry):
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    return expiry.astimezone(timezone.utc).isoformat()
+
+
+@app.get("/test-events")
+def get_my_test_events(
+    admin_club_id: Optional[int] = None,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    from database import engine as production_engine
+    from test_event_store import assert_separate_databases, event_metadata
+
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated is None:
+        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
+    assert_separate_databases(production_engine, isolated)
+    organizer = admin_context_organizer(user, admin_club_id, db)
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated) as test_db:
+        rows = test_db.query(Competition, lifetime.c.expires_at).join(
+            lifetime, lifetime.c.competition_id == Competition.id
+        ).filter(Competition.created_by == organizer.email, lifetime.c.expires_at > datetime.now(timezone.utc)).all()
+        competitions = [competition for competition, _ in rows]
+        expiry_by_id = {competition.id: expiry for competition, expiry in rows}
+        ids = [competition.id for competition in competitions]
+        disciplines = count_disciplines_by_competition(test_db, ids)
+        shooters = count_shooters_by_competition(test_db, ids)
+        judges = count_judges_by_competition(test_db, ids)
+        missing = missing_judge_disciplines_by_competition(test_db, ids)
+        communiques = {row[0] for row in test_db.query(PzssCommunique.competition_id).filter(
+            PzssCommunique.competition_id.in_(ids)
+        ).all()}
+        return [dict(competition_list_row(
+            competition, disciplines_count=disciplines.get(competition.id, 0),
+            shooters_count=shooters.get(competition.id, 0), judges_count=judges.get(competition.id, 0),
+            missing_judge_disciplines=missing.get(competition.id, []),
+        ), is_test=True, expires_at=test_event_expiry_iso(expiry_by_id[competition.id]),
+            has_pzss_communique=competition.id in communiques)
+            for competition in sort_competitions_by_date(competitions)]
+
+
+@app.get("/test-events/my-entries")
+def get_my_test_event_entries(user: User = Depends(get_current_user)):
+    from test_event_store import event_metadata
+
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated_test_engine()) as test_db:
+        rows = test_db.query(CompetitionParticipant.competition_id, CompetitionParticipant.entry_type).join(
+            Competition, Competition.id == CompetitionParticipant.competition_id
+        ).join(lifetime, lifetime.c.competition_id == Competition.id).filter(
+            CompetitionParticipant.user_email == user.email,
+            Competition.status.in_(["published", "started", "completed"]),
+            lifetime.c.expires_at > datetime.now(timezone.utc),
+        ).all()
+        entries = {}
+        for event_id, entry_type in rows:
+            entry_type = entry_type or "shooter"
+            if entry_type == "judge" or str(event_id) not in entries:
+                entries[str(event_id)] = entry_type
+        return entries
+
+
+@app.get("/test-events/{competition_id}")
+def get_organizer_test_event(
+    competition_id: int,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    from database import engine as production_engine
+    from test_event_store import assert_separate_databases, event_metadata
+
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated is None:
+        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
+    assert_separate_databases(production_engine, isolated)
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated) as test_db:
+        row = test_db.query(Competition, lifetime.c.expires_at).join(
+            lifetime, lifetime.c.competition_id == Competition.id
+        ).filter(Competition.id == competition_id, lifetime.c.expires_at > datetime.now(timezone.utc)).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+        competition, expiry = row
+        if not can_manage_competition(user, competition):
+            raise HTTPException(status_code=403, detail="Brak dostępu")
+        return dict(organizer_competition_detail_row(competition, test_db, db), is_test=True,
+                    expires_at=test_event_expiry_iso(expiry))
+
+
+def isolated_test_engine():
+    from database import engine as production_engine
+    from test_event_store import assert_separate_databases
+
+    isolated = getattr(app.state, "test_event_engine", None)
+    if isolated is None:
+        raise HTTPException(status_code=503, detail="Baza wydarzeń testowych jest niedostępna")
+    assert_separate_databases(production_engine, isolated)
+    return isolated
+
+
+def locked_test_event(test_db, competition_id):
+    from test_event_store import event_metadata
+
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    expiry = test_db.execute(select(lifetime.c.expires_at).where(
+        lifetime.c.competition_id == competition_id
+    ).with_for_update()).scalar_one_or_none()
+    if expiry is None:
+        raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if expiry <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=404, detail="Wydarzenie testowe wygasło")
+    competition = test_db.query(Competition).filter(Competition.id == competition_id).with_for_update().first()
+    if competition is None:
+        raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+    return competition
+
+
+def locked_owned_test_event(test_db, competition_id, user):
+    competition = locked_test_event(test_db, competition_id)
+    if not can_manage_competition(user, competition):
+        raise HTTPException(status_code=403, detail="Brak dostępu")
+    return competition
+
+
+@app.put("/test-events/{competition_id}")
+def update_test_event(
+    competition_id: int,
+    data: CompetitionData,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    from test_event_store import event_metadata
+
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status not in ("draft", "published"):
+            raise HTTPException(status_code=400, detail="Nie można edytować wydarzenia w tym stanie")
+        expiry = test_db.execute(select(lifetime.c.expires_at).where(lifetime.c.competition_id == competition_id)).scalar_one()
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        try:
+            selected_date = datetime.strptime(data.date, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Podaj poprawną datę wydarzenia") from exc
+        if not datetime.now(APP_TIMEZONE).date() <= selected_date <= expiry.astimezone(APP_TIMEZONE).date():
+            raise HTTPException(status_code=400, detail="Data musi mieścić się w okresie życia wydarzenia testowego")
+        organizer = db.query(User).filter(User.email == competition.created_by).first() or user
+        values = test_event_values(data, organizer, db)
+        name = (values["name"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Podaj nazwę wydarzenia testowego")
+        values["name"] = name if name.upper().startswith("TEST ") else f"TEST {name}"
+        values.pop("status")
+        values.pop("created_by")
+        for field, value in values.items():
+            setattr(competition, field, value)
+        return {"message": "Wydarzenie testowe zaktualizowane", "competition_id": competition.id,
+                "status": competition.status, "is_test": True}
+
+
+@app.get("/public/test-events")
+def get_public_test_events(event_type: str = "competition"):
+    from test_event_store import event_metadata
+
+    event_type = normalize_competition_event_type(event_type)
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated_test_engine()) as test_db:
+        rows = test_db.query(Competition, lifetime.c.expires_at).join(
+            lifetime, lifetime.c.competition_id == Competition.id
+        ).filter(Competition.event_type == event_type, Competition.status.in_(["published", "started", "completed"]),
+                 lifetime.c.expires_at > datetime.now(timezone.utc)).all()
+        events = [competition for competition, _ in rows]
+        expiry_by_id = {competition.id: expiry for competition, expiry in rows}
+        ids = [competition.id for competition in events]
+        disciplines = count_disciplines_by_competition(test_db, ids)
+        shooters = count_shooters_by_competition(test_db, ids)
+        return [dict(competition_list_row(event, disciplines_count=disciplines.get(event.id, 0),
+                    shooters_count=shooters.get(event.id, 0)), is_test=True,
+                    expires_at=test_event_expiry_iso(expiry_by_id[event.id]))
+                for event in sort_competitions_by_nearest_date(events)]
+
+
+@app.get("/public/test-events/{competition_id}")
+def get_public_test_event(
+    competition_id: int,
+    user: Optional[User] = Depends(get_optional_current_user),
+    db=Depends(get_db),
+):
+    from test_event_store import event_metadata
+
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated_test_engine()) as test_db:
+        row = test_db.query(Competition, lifetime.c.expires_at).join(
+            lifetime, lifetime.c.competition_id == Competition.id
+        ).filter(Competition.id == competition_id, Competition.status.in_(["published", "started", "completed"]),
+                 lifetime.c.expires_at > datetime.now(timezone.utc)).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
+        competition, expiry = row
+        return dict(public_competition_detail_row(competition, user, test_db, db, True),
+                    is_test=True, expires_at=test_event_expiry_iso(expiry))
+
+
+@app.get("/test-events/{competition_id}/my-entry")
+def get_my_test_event_entry(competition_id: int, user: User = Depends(get_current_user)):
+    with Session(isolated_test_engine()) as test_db:
+        locked_test_event(test_db, competition_id)
+        return get_my_competition_entry(competition_id, user, test_db)
+
+
+@app.post("/test-events/{competition_id}/disciplines")
+def add_test_event_discipline(
+    competition_id: int,
+    data: DisciplineData,
+    user: User = Depends(get_current_organizer),
+):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status != "draft":
+            raise HTTPException(status_code=400, detail="Konkurencje można dodawać tylko przed publikacją")
+        discipline_type = normalize_discipline_type(data.discipline_type)
+        if not discipline_type:
+            raise HTTPException(status_code=400, detail="Wybierz rodzaj konkurencji")
+        if discipline_type in DYNAMIC_STAGE_DISCIPLINE_TYPES and not data.stages:
+            raise HTTPException(status_code=400, detail="Dynamiczna konkurencja wymaga konfiguracji Stage")
+        payload = normalize_discipline_payload(data, discipline_type)
+        if payload["shots_count"] <= 0:
+            raise HTTPException(status_code=400, detail="Podaj liczbę strzałów")
+        discipline = Discipline(
+            competition_id=competition.id, name=data.name, description=data.description,
+            scoring_type=data.scoring_type, discipline_type=discipline_type, shots_count=payload["shots_count"],
+            trap_variant=payload["trap_variant"], trap_series_count=payload["trap_series_count"],
+            clay_variant=payload["clay_variant"], clay_series_count=payload["clay_series_count"],
+            ammo_type=data.ammo_type, ammo_price=data.ammo_price, clay_price=payload["clay_price"],
+            entry_fee=data.entry_fee, fixed_power_factor=normalize_fixed_power_factor(data.fixed_power_factor, discipline_type),
+            fixed_division=normalize_fixed_division(data.fixed_division, discipline_type),
+            one_hand_bonus_enabled=1 if data.one_hand_bonus_enabled else 0,
+            display_order=(normalize_display_order(data.display_order) if data.display_order is not None
+                           else next_discipline_display_order(competition.id, test_db)),
+        )
+        test_db.add(discipline)
+        test_db.flush()
+        if discipline_type in DYNAMIC_STAGE_DISCIPLINE_TYPES and data.stages:
+            sync_competition_stages(competition.id, discipline.id, data.stages, test_db)
+        return {"message": "Konkurencja dodana", "discipline_id": discipline.id}
+
+
+@app.put("/test-events/{competition_id}/publish")
+def publish_test_event(competition_id: int, user: User = Depends(get_current_organizer)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status not in ("draft", "published"):
+            raise HTTPException(status_code=400, detail="Nie można opublikować wydarzenia w tym stanie")
+        if registration_deadline_passed(competition):
+            raise HTTPException(status_code=400, detail="Termin zapisów już upłynął")
+        if not is_training_event(competition) and not test_db.query(Discipline.id).filter(
+            Discipline.competition_id == competition.id
+        ).first():
+            raise HTTPException(status_code=400, detail="Nie dodano żadnej konkurencji")
+        competition.status = "published"
+        return {"message": "Wydarzenie testowe opublikowane", "competition_id": competition.id, "status": competition.status}
+
+
+@app.put("/test-events/{competition_id}/unpublish")
+def unpublish_test_event(competition_id: int, user: User = Depends(get_current_organizer)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status != "published":
+            raise HTTPException(status_code=400, detail="Cofnąć można tylko opublikowane wydarzenie")
+        if test_db.query(CompetitionParticipant.id).filter(
+            CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
+        ).first():
+            raise HTTPException(status_code=400, detail="Nie można cofnąć publikacji z zapisanymi uczestnikami")
+        competition.status = "draft"
+        return {"message": "Publikacja wydarzenia testowego cofnięta", "competition_id": competition.id, "status": competition.status}
+
+
+@app.put("/test-events/{competition_id}/disciplines/{discipline_id}")
+def update_test_event_discipline(
+    competition_id: int, discipline_id: int, data: DisciplineData,
+    user: User = Depends(get_current_organizer),
+):
+    with Session(isolated_test_engine()) as test_db:
+        locked_owned_test_event(test_db, competition_id, user)
+        return update_discipline(competition_id, discipline_id, data, user, test_db)
+
+
+@app.delete("/test-events/{competition_id}/disciplines/{discipline_id}")
+def delete_test_event_discipline(
+    competition_id: int, discipline_id: int,
+    user: User = Depends(get_current_organizer),
+):
+    with Session(isolated_test_engine()) as test_db:
+        locked_owned_test_event(test_db, competition_id, user)
+        return delete_discipline(competition_id, discipline_id, user, test_db)
+
+
+@app.put("/test-events/{competition_id}/start")
+def start_test_event(competition_id: int, user: User = Depends(get_current_organizer)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status != "published":
+            raise HTTPException(status_code=400, detail="Rozpocząć można tylko opublikowane wydarzenie")
+        validate_min_participants_before_start(competition, test_db)
+        validate_judges_assigned_before_start(competition, test_db)
+        validate_trap_squad_groups_before_start(competition, test_db)
+        competition.status = "started"
+        return {"message": "Wydarzenie testowe rozpoczęte", "competition_id": competition.id, "status": competition.status}
+
+
+@app.put("/test-events/{competition_id}/finish")
+def finish_test_event(competition_id: int, user: User = Depends(get_current_organizer)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status != "started":
+            raise HTTPException(status_code=400, detail="Zakończyć można tylko rozpoczęte wydarzenie")
+        mark_competition_completed(competition)
+        # Test events never rebuild rankings or award achievements.
+        return {"message": "Wydarzenie testowe zakończone", "competition_id": competition.id, "status": competition.status}
+
+
+@app.get("/test-events/{competition_id}/judges/search")
+def search_test_event_judges(
+    competition_id: int,
+    query: str = "",
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    search_value = normalize_unique_key(query)
+    if not search_value:
+        raise HTTPException(status_code=400, detail="Wpisz numer licencji albo imię i nazwisko")
+    with Session(isolated_test_engine()) as test_db:
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        licensed = bool(competition.requires_licensed_judge)
+        candidates = [candidate for candidate in db.query(User).order_by(User.last_name.asc(), User.first_name.asc()).all()
+                      if candidate.is_active and (not licensed or has_role(candidate, "judge"))]
+        exact = [candidate for candidate in candidates if search_value in {
+            normalize_unique_key(candidate.judge_license_number or ""),
+            normalize_unique_key(getattr(candidate, "judge_license_number_key", "") or ""),
+        }]
+        if exact:
+            return [judge_search_response(candidate, licensed) for candidate in exact]
+        parts = search_value.split()
+        matched = []
+        for candidate in candidates:
+            names = normalize_unique_key(f"{candidate.first_name or ''} {candidate.last_name or ''}").split()
+            if parts and all(any(name.startswith(part) for name in names) for part in parts):
+                matched.append(candidate)
+        return [judge_search_response(candidate, licensed) for candidate in matched[:20]]
+
+
+@app.post("/test-events/{competition_id}/judge-invitations")
+def invite_test_event_judge(
+    competition_id: int,
+    data: JudgeInvitationData,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    """Read the real judge account but persist assignments only in test storage."""
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        judge = judge_by_license_number(data.judge_license_number, db)
+        if not judge and data.judge_email:
+            judge = db.query(User).filter(User.email == data.judge_email).first()
+        licensed = bool(competition.requires_licensed_judge)
+        if not judge or not judge.is_active or (licensed and not has_role(judge, "judge")):
+            raise HTTPException(status_code=404, detail="Nie znaleziono uprawnionego użytkownika")
+        selected = [] if data.is_head_judge else list(dict.fromkeys(data.discipline_ids))
+        if not data.is_head_judge and not selected:
+            raise HTTPException(status_code=400, detail="Wybierz konkurencję albo oznacz sędziego jako głównego")
+        allowed = {row[0] for row in test_db.query(Discipline.id).filter(Discipline.competition_id == competition.id).all()}
+        if any(discipline_id not in allowed for discipline_id in selected):
+            raise HTTPException(status_code=400, detail="Wybrano konkurencję spoza tych zawodów")
+        participant = test_db.query(CompetitionParticipant).filter(
+            CompetitionParticipant.competition_id == competition.id,
+            CompetitionParticipant.user_email == judge.email,
+            CompetitionParticipant.entry_type == "judge",
+        ).first()
+        if data.is_head_judge:
+            if licensed:
+                license_class = judge_license_class(judge.judge_license_number or "")
+                if license_class is None or license_class == 3:
+                    raise HTTPException(status_code=400, detail="Sędzia nie może pełnić funkcji sędziego głównego")
+            head = test_db.query(JudgeInvitation).filter(
+                JudgeInvitation.competition_id == competition.id, JudgeInvitation.is_head_judge == 1
+            ).first()
+            if head and head.judge_email != judge.email:
+                raise HTTPException(status_code=400, detail="Sędzia główny jest już przypisany do zawodów")
+            if participant and participant.is_head_judge:
+                raise HTTPException(status_code=400, detail="Ten sędzia jest już sędzią głównym zawodów")
+        else:
+            if participant and participant.is_head_judge:
+                raise HTTPException(status_code=400, detail="Ten sędzia jest już sędzią głównym zawodów")
+            existing = {row[0] for row in test_db.query(JudgeInvitation.discipline_id).filter(
+                JudgeInvitation.competition_id == competition.id, JudgeInvitation.judge_email == judge.email,
+                JudgeInvitation.discipline_id.in_(selected),
+            ).all()}
+            selected = [discipline_id for discipline_id in selected if discipline_id not in existing]
+            if not selected:
+                raise HTTPException(status_code=400, detail="Ten sędzia jest już przypisany do wybranych konkurencji")
+        if participant is None:
+            now = datetime.now(APP_TIMEZONE).isoformat()
+            participant = CompetitionParticipant(competition_id=competition.id, user_email=judge.email,
+                entry_type="judge", is_head_judge=0, total_fee="0.00", checked_in=1,
+                checked_in_at=now, paid=1, paid_at=now)
+            test_db.add(participant)
+            test_db.flush()
+        if data.is_head_judge:
+            test_db.query(ParticipantDiscipline).filter(ParticipantDiscipline.participant_id == participant.id).delete()
+            test_db.query(JudgeInvitation).filter(JudgeInvitation.competition_id == competition.id,
+                JudgeInvitation.judge_email == judge.email).delete()
+            participant.is_head_judge = 1
+            test_db.add(JudgeInvitation(competition_id=competition.id, judge_email=judge.email,
+                                        discipline_id=None, is_head_judge=1))
+        else:
+            for discipline_id in selected:
+                test_db.add(ParticipantDiscipline(participant_id=participant.id, discipline_id=discipline_id, ammo_type="judge"))
+                test_db.add(JudgeInvitation(competition_id=competition.id, judge_email=judge.email,
+                                            discipline_id=discipline_id, is_head_judge=0))
+        return {"message": "Sędzia został przypisany do wydarzenia testowego", "judge": judge_search_response(judge, licensed)}
+
+
+@app.post("/test-events/{competition_id}/join")
+def join_test_event(
+    competition_id: int,
+    data: JoinTestEventData,
+    user: User = Depends(get_current_user),
+):
+    if not data.test_acknowledged:
+        raise HTTPException(status_code=400, detail="Potwierdź, że dołączasz do wydarzenia testowego bez obowiązku udziału i opłaty")
+    if not user.is_active or is_pzss_club_account(user) or not is_profile_complete(user):
+        raise HTTPException(status_code=403, detail="Aktywuj i uzupełnij konto uczestnika przed zapisem")
+    if data.entry_type != "shooter":
+        raise HTTPException(status_code=400, detail="Do wydarzenia można dołączyć jako uczestnik")
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_test_event(test_db, competition_id)
+        if competition.status not in ("published", "started"):
+            raise HTTPException(status_code=400, detail="Zapisy na wydarzenie nie są dostępne")
+        if registration_deadline_passed(competition):
+            raise HTTPException(status_code=400, detail="Termin zapisów już upłynął")
+        if not data.disciplines and not is_training_event(competition):
+            raise HTTPException(status_code=400, detail="Wybierz co najmniej jedną konkurencję")
+        ids = [entry.discipline_id for entry in data.disciplines]
+        if len(set(ids)) != len(ids):
+            raise HTTPException(status_code=400, detail="Konkurencja może być wybrana tylko raz")
+        disciplines = {item.id: item for item in test_db.query(Discipline).filter(
+            Discipline.competition_id == competition.id
+        ).all()}
+        for entry in data.disciplines:
+            if entry.discipline_id not in disciplines:
+                raise HTTPException(status_code=400, detail="Wybrano konkurencję spoza wydarzenia")
+            if entry.ammo_type not in ("own", "club"):
+                raise HTTPException(status_code=400, detail="Wybierz typ amunicji")
+            normalize_participant_dynamic_fields(entry, disciplines[entry.discipline_id])
+        existing = test_db.query(CompetitionParticipant.id).filter(
+            CompetitionParticipant.competition_id == competition.id,
+            CompetitionParticipant.user_email == user.email, shooter_entry_filter()
+        ).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Jesteś już zapisany na to wydarzenie")
+        count = test_db.query(CompetitionParticipant.id).filter(
+            CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
+        ).count()
+        if competition.participant_limit and count >= competition.participant_limit:
+            raise HTTPException(status_code=400, detail="Limit uczestników został osiągnięty")
+        now = datetime.now(APP_TIMEZONE).isoformat()
+        participant = CompetitionParticipant(competition_id=competition.id, user_email=user.email,
+            entry_type="shooter", total_fee="0", checked_in=1, checked_in_at=now, paid=1, paid_at=now)
+        test_db.add(participant)
+        test_db.flush()
+        for selected in data.disciplines:
+            division, power_factor = normalize_participant_dynamic_fields(selected, disciplines[selected.discipline_id])
+            entry = ParticipantDiscipline(participant_id=participant.id, discipline_id=selected.discipline_id,
+                ammo_type=selected.ammo_type, division=division, power_factor=power_factor)
+            assign_squad_group(entry, test_db)
+            test_db.add(entry)
+            test_db.flush()
+        return {"message": "Zapisano na wydarzenie testowe", "participant_id": participant.id,
+                "entry_type": "shooter", "discipline_ids": ids, "fee": "0"}
+
+
+@app.delete("/test-events/{competition_id}/leave")
+def leave_test_event(competition_id: int, user: User = Depends(get_current_user), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_test_event(test_db, competition_id)
+        participant = test_db.query(CompetitionParticipant).filter(
+            CompetitionParticipant.competition_id == competition.id,
+            CompetitionParticipant.user_email == user.email, shooter_entry_filter()
+        ).first()
+        if not participant:
+            raise HTTPException(status_code=404, detail="Nie jesteś zapisany na to wydarzenie")
+        affected = test_db.query(StageScore.stage_id, StageScore.discipline_id).filter(
+            StageScore.competitor_id == participant.id
+        ).distinct().all()
+        test_db.query(StageScore).filter(StageScore.competitor_id == participant.id).delete(synchronize_session=False)
+        test_db.query(DisciplineResult).filter(DisciplineResult.participant_id == participant.id).delete(synchronize_session=False)
+        test_db.query(ParticipantDiscipline).filter(ParticipantDiscipline.participant_id == participant.id).delete(synchronize_session=False)
+        test_db.delete(participant)
+        test_db.flush()
+        for stage_id, _ in affected:
+            stage = test_db.query(CompetitionStage).filter(CompetitionStage.id == stage_id).first()
+            if stage:
+                recalculate_stage_results(stage, test_db)
+        for discipline_id in {item[1] for item in affected}:
+            update_dynamic_discipline_results(competition.id, discipline_id, user.email, test_db, db)
+        return {"message": "Wypisano z wydarzenia testowego"}
 
 
 @app.post("/organizer/competitions/{competition_id}/copy")
@@ -15284,7 +15807,10 @@ def get_judge_competitions(
     db=Depends(get_db),
 ):
     auto_complete_started_competitions(db)
+    return judge_competitions_for_user(user, db)
 
+
+def judge_competitions_for_user(user, db):
     if is_pzss_club_account(user):
         raise HTTPException(status_code=403, detail="Konto klubu PZSS nie ma dostępu do panelu sędziego")
 
@@ -15423,6 +15949,19 @@ def get_judge_competitions(
     )
 
 
+@app.get("/judge/test-events")
+def get_judge_test_events(user: User = Depends(get_current_user)):
+    from test_event_store import event_metadata
+
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated_test_engine()) as test_db:
+        valid = {event_id: expiry for event_id, expiry in test_db.execute(select(
+            lifetime.c.competition_id, lifetime.c.expires_at
+        ).where(lifetime.c.expires_at > datetime.now(timezone.utc))).all()}
+        return [dict(row, is_test=True, expires_at=test_event_expiry_iso(valid[row["id"]]))
+                for row in judge_competitions_for_user(user, test_db) if row["id"] in valid]
+
+
 def get_stage_discipline_or_404(competition_id: int, discipline_id: int, db):
     competition = (
         db.query(Competition)
@@ -15519,6 +16058,21 @@ def get_competition_stage(
     return competition_stage_payload(stage)
 
 
+@app.get("/test-events/{competition_id}/disciplines/{discipline_id}/stages")
+def get_test_event_stages(competition_id: int, discipline_id: int, user: User = Depends(get_current_user)):
+    with Session(isolated_test_engine()) as test_db:
+        locked_test_event(test_db, competition_id)
+        return get_competition_stages(competition_id, discipline_id, user, test_db)
+
+
+@app.get("/test-events/{competition_id}/disciplines/{discipline_id}/stages/{stage_id}")
+def get_test_event_stage(competition_id: int, discipline_id: int, stage_id: int,
+                         user: User = Depends(get_current_user)):
+    with Session(isolated_test_engine()) as test_db:
+        locked_test_event(test_db, competition_id)
+        return get_competition_stage(competition_id, discipline_id, stage_id, user, test_db)
+
+
 @app.put("/competitions/{competition_id}/disciplines/{discipline_id}/stages")
 def update_competition_stages(
     competition_id: int,
@@ -15563,7 +16117,10 @@ def save_stage_score(
     db=Depends(get_db),
 ):
     auto_complete_started_competitions(db)
+    return save_stage_score_for_event(competition_id, discipline_id, stage_id, data, user, db)
 
+
+def save_stage_score_for_event(competition_id, discipline_id, stage_id, data, user, db, user_db=None, commit=True):
     if is_pzss_club_account(user):
         raise HTTPException(status_code=403, detail="Konto klubu PZSS nie ma dostępu do panelu sędziego")
 
@@ -15614,7 +16171,7 @@ def save_stage_score(
         raise HTTPException(status_code=400, detail="Zawodnik nie startuje w tej konkurencji")
 
     shooter = (
-        db.query(User)
+        (user_db if user_db is not None else db).query(User)
         .filter(User.email == participant.user_email)
         .first()
     )
@@ -15663,19 +16220,35 @@ def save_stage_score(
 
     db.flush()
     recalculate_stage_results(stage, db)
-    update_dynamic_discipline_results(competition_id, discipline_id, user.email, db)
-    db.commit()
-    db.refresh(score)
+    update_dynamic_discipline_results(competition_id, discipline_id, user.email, db, user_db)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(score)
 
     return {
         "message": "Wynik Stage zapisany",
         "score": stage_score_payload(score),
-        "classification": dynamic_stage_classification_payload(stage, db),
-        "final_classification": dynamic_final_classification(competition_id, discipline_id, db),
+        "classification": dynamic_stage_classification_payload(stage, db, user_db),
+        "final_classification": dynamic_final_classification(competition_id, discipline_id, db, user_db),
     }
 
 
-def dynamic_stage_classification_payload(stage: CompetitionStage, db):
+@app.put("/judge/test-events/{competition_id}/disciplines/{discipline_id}/stages/{stage_id}/scores")
+def save_test_event_stage_score(
+    competition_id: int,
+    discipline_id: int,
+    stage_id: int,
+    data: StageScoreData,
+    user: User = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        locked_test_event(test_db, competition_id)
+        return save_stage_score_for_event(competition_id, discipline_id, stage_id, data, user, test_db, db, False)
+
+
+def dynamic_stage_classification_payload(stage: CompetitionStage, db, user_db=None):
     scores = (
         db.query(StageScore)
         .filter(StageScore.stage_id == stage.id)
@@ -15699,7 +16272,7 @@ def dynamic_stage_classification_payload(stage: CompetitionStage, db):
         rows.append({
             **stage_score_payload(score),
             "shooter": (
-                participant_result_display_name(public_participant(participant, db, include_private=True))
+                participant_result_display_name(public_participant(participant, db, include_private=True, user_db=user_db))
                 if participant
                 else ""
             ),
@@ -15763,7 +16336,36 @@ def get_judge_discipline_shooters(
     db=Depends(get_db),
 ):
     auto_complete_started_competitions(db)
+    return judge_discipline_shooters_for_event(competition_id, discipline_id, user, db)
 
+
+@app.get("/test-events/{competition_id}/disciplines/{discipline_id}/stages/{stage_id}/classification")
+def get_test_event_stage_classification(competition_id: int, discipline_id: int, stage_id: int,
+                                        user: User = Depends(get_current_user), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db:
+        competition = locked_test_event(test_db, competition_id)
+        get_stage_discipline_or_404(competition_id, discipline_id, test_db)
+        ensure_stage_access(user, competition, discipline_id, test_db)
+        stage = test_db.query(CompetitionStage).filter(
+            CompetitionStage.id == stage_id, CompetitionStage.competition_id == competition_id,
+            CompetitionStage.discipline_id == discipline_id,
+        ).first()
+        if not stage:
+            raise HTTPException(status_code=404, detail="Stage nie istnieje")
+        return dynamic_stage_classification_payload(stage, test_db, db)
+
+
+@app.get("/test-events/{competition_id}/disciplines/{discipline_id}/classification")
+def get_test_event_dynamic_classification(competition_id: int, discipline_id: int,
+                                          user: User = Depends(get_current_user), db=Depends(get_db)):
+    with Session(isolated_test_engine()) as test_db:
+        competition = locked_test_event(test_db, competition_id)
+        get_stage_discipline_or_404(competition_id, discipline_id, test_db)
+        ensure_stage_access(user, competition, discipline_id, test_db)
+        return dynamic_final_classification(competition_id, discipline_id, test_db, db)
+
+
+def judge_discipline_shooters_for_event(competition_id, discipline_id, user, db, user_db=None):
     if is_pzss_club_account(user):
         raise HTTPException(status_code=403, detail="Konto klubu PZSS nie ma dostępu do panelu sędziego")
 
@@ -15847,7 +16449,7 @@ def get_judge_discipline_shooters(
             continue
 
         shooter = (
-            db.query(User)
+            (user_db if user_db is not None else db).query(User)
             .filter(User.email == participant.user_email)
             .first()
         )
@@ -15914,6 +16516,18 @@ def get_judge_discipline_shooters(
     }
 
 
+@app.get("/judge/test-events/{competition_id}/disciplines/{discipline_id}/shooters")
+def get_test_event_judge_shooters(
+    competition_id: int,
+    discipline_id: int,
+    user: User = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    with Session(isolated_test_engine()) as test_db:
+        locked_test_event(test_db, competition_id)
+        return dict(judge_discipline_shooters_for_event(competition_id, discipline_id, user, test_db, db), is_test=True)
+
+
 @app.put("/judge/competitions/{competition_id}/disciplines/{discipline_id}/results")
 def save_judge_result(
     competition_id: int,
@@ -15923,7 +16537,10 @@ def save_judge_result(
     db=Depends(get_db),
 ):
     auto_complete_started_competitions(db)
+    return save_judge_result_for_event(competition_id, discipline_id, data, user, db)
 
+
+def save_judge_result_for_event(competition_id, discipline_id, data, user, db, commit=True):
     if is_pzss_club_account(user):
         raise HTTPException(status_code=403, detail="Konto klubu PZSS nie ma dostępu do panelu sędziego")
 
@@ -16040,13 +16657,27 @@ def save_judge_result(
         result_data=data.result_data,
     )
 
-    db.commit()
-
-    return {
+    payload = {
         "message": "Wynik zapisany",
         "points": result.points,
         "result_data": getattr(result, "result_data", "") or "",
     }
+    if commit:
+        db.commit()
+    return payload
+
+
+@app.put("/judge/test-events/{competition_id}/disciplines/{discipline_id}/results")
+def save_test_event_judge_result(
+    competition_id: int,
+    discipline_id: int,
+    data: JudgeResultData,
+    user: User = Depends(get_current_user),
+):
+    # Hold the expiry lock until the result transaction has committed.
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        locked_test_event(test_db, competition_id)
+        return save_judge_result_for_event(competition_id, discipline_id, data, user, test_db, False)
 
 
 @app.post("/competitions/{competition_id}/disciplines")

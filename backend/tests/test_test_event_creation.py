@@ -110,6 +110,199 @@ class TestEventCreationTests(unittest.TestCase):
                     self.assertEqual(c.execute(select(self.metadata.tables["test_event_lifetimes"])).all(), [])
                 self.assertEqual(self.db.query(Competition).one().name, "Prawdziwe")
 
+    def test_organizer_views_use_real_profiles_and_isolated_events(self):
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        self.db.add(User(email="shooter@example.test", first_name="Jan", last_name="Kowalski", role="user"))
+        self.db.commit()
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["competition_participants"].insert().values(
+                competition_id=event_id, user_email="shooter@example.test", entry_type="shooter"
+            ))
+        listing = main.get_my_test_events(None, self.owner, self.db)
+        self.assertEqual(len(listing), 1)
+        self.assertEqual((listing[0]["id"], listing[0]["is_test"], listing[0]["shooters_count"]), (event_id, True, 1))
+        detail = main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertTrue(detail["is_test"])
+        self.assertEqual(detail["participants"][0]["first_name"], "Jan")
+        self.assertEqual(self.db.query(Competition).one().name, "Prawdziwe")
+        other = User(email="other@example.test", role="organizer")
+        self.assertEqual(main.get_my_test_events(None, other, self.db), [])
+        with self.assertRaises(HTTPException) as denied:
+            main.get_organizer_test_event(event_id, other, self.db)
+        self.assertEqual(denied.exception.status_code, 403)
+
+    def test_expired_events_are_hidden_even_before_cleanup(self):
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["test_event_lifetimes"].update().values(
+                expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+            ))
+        self.assertEqual(main.get_my_test_events(None, self.owner, self.db), [])
+        with self.assertRaises(HTTPException) as expired:
+            main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertEqual(expired.exception.status_code, 404)
+
+    def test_test_event_lifecycle_never_updates_real_rankings(self):
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        with self.assertRaises(HTTPException):
+            main.publish_test_event(event_id, self.owner)
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        created = main.add_test_event_discipline(event_id, discipline, self.owner)
+        self.assertGreater(created["discipline_id"], 0)
+        self.assertEqual(main.publish_test_event(event_id, self.owner)["status"], "published")
+        generated = main.generate_test_participant(event_id, self.owner)
+        self.assertEqual(generated["discipline_ids"], [created["discipline_id"]])
+        self.assertEqual(main.start_test_event(event_id, self.owner)["status"], "started")
+        with patch.object(main, "refresh_ranking_and_achievement_entries", side_effect=AssertionError("ranking used")):
+            self.assertEqual(main.finish_test_event(event_id, self.owner)["status"], "completed")
+        detail = main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertEqual(detail["status"], "completed")
+        self.assertEqual(len(detail["participants"]), 1)
+        self.assertEqual(self.db.query(Competition).one().name, "Prawdziwe")
+
+    def test_lifecycle_rejects_other_organizer_and_expired_event(self):
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        other = User(email="other@example.test", role="organizer")
+        with self.assertRaises(HTTPException) as denied:
+            main.publish_test_event(event_id, other)
+        self.assertEqual(denied.exception.status_code, 403)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["test_event_lifetimes"].update().values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        with self.assertRaises(HTTPException) as expired:
+            main.publish_test_event(event_id, self.owner)
+        self.assertEqual(expired.exception.status_code, 404)
+
+    def test_edit_preserves_test_prefix_and_expiry_and_supports_discipline_changes(self):
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        with self.isolated.connect() as c:
+            original_expiry = c.execute(select(self.metadata.tables["test_event_lifetimes"].c.expires_at)).scalar_one()
+        main.update_test_event(event_id, self.data(name="Poprawione"), self.owner, self.db)
+        detail = main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertEqual(detail["name"], "TEST Poprawione")
+        with self.isolated.connect() as c:
+            self.assertEqual(c.execute(select(self.metadata.tables["test_event_lifetimes"].c.expires_at)).scalar_one(), original_expiry)
+        invalid_date = (original_expiry.date() + timedelta(days=1)).isoformat()
+        with self.assertRaises(HTTPException):
+            main.update_test_event(event_id, self.data(date=invalid_date), self.owner, self.db)
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        main.publish_test_event(event_id, self.owner)
+        main.unpublish_test_event(event_id, self.owner)
+        discipline.name = "Poprawiona konkurencja"
+        main.update_test_event_discipline(event_id, discipline_id, discipline, self.owner)
+        self.assertEqual(main.get_organizer_test_event(event_id, self.owner, self.db)["disciplines"][0]["name"], discipline.name)
+        main.delete_test_event_discipline(event_id, discipline_id, self.owner)
+        self.assertEqual(main.get_organizer_test_event(event_id, self.owner, self.db)["disciplines"], [])
+
+    def test_judge_uses_real_account_and_assignment_stays_in_test_database(self):
+        judge = User(email="judge@example.test", first_name="Anna", last_name="Nowak", role="judge", is_active=1)
+        self.db.add(judge)
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        search = main.search_test_event_judges(event_id, "Anna Now", self.owner, self.db)
+        self.assertEqual(len(search), 1)
+        with self.assertRaises(HTTPException) as denied_search:
+            main.search_test_event_judges(event_id, "Anna", User(email="other@example.test", role="organizer"), self.db)
+        self.assertEqual(denied_search.exception.status_code, 403)
+        invitation = main.JudgeInvitationData(judge_email=judge.email, discipline_ids=[discipline_id])
+        main.invite_test_event_judge(event_id, invitation, self.owner, self.db)
+        detail = main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertEqual(detail["judges"][0]["first_name"], "Anna")
+        with sessionmaker(bind=self.isolated)() as test_db:
+            self.assertTrue(main.judge_can_access_discipline(judge, event_id, discipline_id, test_db))
+        self.assertEqual(self.db.query(main.JudgeInvitation).count(), 0)
+        with self.assertRaises(HTTPException):
+            main.invite_test_event_judge(event_id, invitation, self.owner, self.db)
+        main.publish_test_event(event_id, self.owner)
+        virtual = main.generate_test_participant(event_id, self.owner)
+        main.start_test_event(event_id, self.owner)
+        listed = main.get_judge_test_events(judge)
+        self.assertEqual((len(listed), listed[0]["id"], listed[0]["is_test"]), (1, event_id, True))
+        self.assertEqual(main.get_judge_test_events(User(email="other@example.test", role="judge")), [])
+        shooters = main.get_test_event_judge_shooters(event_id, discipline_id, judge, self.db)
+        self.assertEqual(shooters["shooters"][0]["participant_id"], virtual["participant_id"])
+        score = main.JudgeResultData(participant_id=virtual["participant_id"], points="95")
+        with self.assertRaises(HTTPException) as denied:
+            main.save_test_event_judge_result(event_id, discipline_id, score, User(email="other@example.test", role="judge"))
+        self.assertEqual(denied.exception.status_code, 403)
+        saved = main.save_test_event_judge_result(event_id, discipline_id, score, judge)
+        self.assertEqual(saved["points"], "95")
+        with self.isolated.connect() as c:
+            self.assertEqual(c.execute(select(self.metadata.tables["discipline_results"].c.points)).scalar_one(), "95")
+        self.assertEqual(self.db.query(main.DisciplineResult).count(), 0)
+
+    def test_real_shooter_must_acknowledge_free_test_event_and_never_writes_to_real_event(self):
+        shooter = User(email="shooter@example.test", first_name="Jan", last_name="Kowalski", role="shooter",
+                       is_active=1, birth_date="1990-01-01", voivodeship="mazowieckie", no_club=1, no_license=1)
+        self.db.add(shooter)
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(entry_fee="100"), None, self.owner, self.db)["competition_id"]
+        self.assertEqual(main.get_public_test_events("competition"), [])
+        with self.assertRaises(HTTPException) as draft:
+            main.get_public_test_event(event_id, None, self.db)
+        self.assertEqual(draft.exception.status_code, 404)
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        main.publish_test_event(event_id, self.owner)
+        public = main.get_public_test_event(event_id, None, self.db)
+        self.assertTrue(public["is_test"])
+        self.assertEqual(public["name"], "TEST Nowe zawody")
+        self.assertEqual(len(main.get_public_test_events("competition")), 1)
+        selection = [main.JoinDisciplineData(discipline_id=discipline_id, ammo_type="own")]
+        with self.assertRaises(HTTPException):
+            main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection), shooter)
+        result = main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection, test_acknowledged=True), shooter)
+        self.assertEqual((result["fee"], result["discipline_ids"]), ("0", [discipline_id]))
+        self.assertEqual(main.get_my_test_event_entry(event_id, shooter)["discipline_ids"], [discipline_id])
+        public = main.get_public_test_event(event_id, None, self.db)
+        self.assertEqual(public["participants"][0]["first_name"], "Jan")
+        self.assertEqual(public["participants"][0]["user_email"], "")
+        with self.isolated.connect() as c:
+            participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
+            self.assertEqual((participant["user_email"], participant["total_fee"]), (shooter.email, "0"))
+        self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
+        with self.assertRaises(HTTPException):
+            main.join_test_event(event_id, main.JoinTestEventData(disciplines=selection, test_acknowledged=True), shooter)
+        self.assertEqual(main.get_my_test_event_entries(shooter), {str(event_id): "shooter"})
+        main.leave_test_event(event_id, shooter, self.db)
+        self.assertEqual(main.get_my_test_event_entries(shooter), {})
+        self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
+
+    def test_judge_can_score_a_dynamic_stage_without_changing_real_results(self):
+        judge = User(email="judge@example.test", first_name="Anna", last_name="Nowak", role="judge", is_active=1)
+        self.db.add(judge)
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        stage = main.CompetitionStageData(stage_number=1, name="Stage", paper_targets=1, min_rounds=2)
+        discipline = main.DisciplineData(name="IPSC", description="", discipline_type="ipsc-pistol",
+            scoring_type="points", shots_count=2, ammo_type="own", ammo_price="", stages=[stage])
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        main.invite_test_event_judge(event_id, main.JudgeInvitationData(judge_email=judge.email, discipline_ids=[discipline_id]), self.owner, self.db)
+        main.publish_test_event(event_id, self.owner)
+        virtual = main.generate_test_participant(event_id, self.owner)
+        main.start_test_event(event_id, self.owner)
+        with self.isolated.connect() as c:
+            stage_id = c.execute(select(self.metadata.tables["competition_stages"].c.id)).scalar_one()
+        score = main.StageScoreData(competitor_id=virtual["participant_id"], time_seconds="5", hits_a=2)
+        result = main.save_test_event_stage_score(event_id, discipline_id, stage_id, score, judge, self.db)
+        self.assertEqual(result["score"]["competitor_id"], virtual["participant_id"])
+        self.assertEqual(len(result["classification"]), 1)
+        self.assertEqual(main.get_test_event_stage(event_id, discipline_id, stage_id, judge)["id"], stage_id)
+        self.assertEqual(len(main.get_test_event_stages(event_id, discipline_id, judge)), 1)
+        self.assertEqual(len(main.get_test_event_stage_classification(event_id, discipline_id, stage_id, judge, self.db)), 1)
+        self.assertEqual(len(main.get_test_event_dynamic_classification(event_id, discipline_id, judge, self.db)), 1)
+        with self.assertRaises(HTTPException) as denied:
+            main.get_test_event_stages(event_id, discipline_id, User(email="other@example.test", role="judge"))
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertEqual(self.db.query(main.StageScore).count(), 0)
+        self.assertEqual(self.db.query(main.DisciplineResult).count(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
