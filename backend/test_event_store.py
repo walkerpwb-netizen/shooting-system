@@ -5,9 +5,10 @@ lookup and routing must stay in the main application and must never be inferred
 from an event's numeric ID alone.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, MetaData, Table, delete, select
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, MetaData, Table, delete, insert, select
 from sqlalchemy.engine import Engine
 
 from database import Base
@@ -19,6 +20,8 @@ EVENT_TABLES = (
     "participant_disciplines", "judge_invitations", "discipline_results",
     "competition_stages", "stage_scores", "pzss_communiques",
 )
+TEST_EVENT_DURATION = timedelta(hours=48)
+EVENT_TIMEZONE = ZoneInfo("Europe/Warsaw")
 
 
 def event_metadata():
@@ -74,6 +77,36 @@ def assert_separate_databases(production: Engine, test: Engine):
         raise ValueError("Unsupported database for test events")
 
 
+def create_test_event(connection, metadata, values, now=None):
+    """Insert an already-authorized and validated event with a fixed lifetime.
+
+    The caller must run this inside a transaction. The event and its expiry are
+    inserted together, so a failed insert cannot create an immortal test event.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Creation requires a timezone-aware time")
+    now = now.astimezone(timezone.utc)
+    expires_at = now + TEST_EVENT_DURATION
+    try:
+        event_date = date.fromisoformat(values["date"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Invalid event date") from exc
+    if not now.astimezone(EVENT_TIMEZONE).date() <= event_date <= expires_at.astimezone(EVENT_TIMEZONE).date():
+        raise ValueError("Event date must fall within the 48-hour test period")
+    name = str(values.get("name") or "").strip()
+    if not name:
+        raise ValueError("Event name is required")
+    name = name if name.upper().startswith("TEST ") else f"TEST {name}"
+    event_values = dict(values, name=name)
+    competition = metadata.tables["competitions"]
+    event_id = connection.execute(insert(competition).values(**event_values).returning(competition.c.id)).scalar_one()
+    connection.execute(insert(metadata.tables["test_event_lifetimes"]).values(
+        competition_id=event_id, expires_at=expires_at,
+    ))
+    return event_id, expires_at
+
+
 def delete_event(connection, metadata, competition_id):
     """Delete one test event and all its event-owned records in one transaction."""
     tables = metadata.tables
@@ -99,7 +132,7 @@ def delete_expired_events(connection, metadata, now=None):
         raise ValueError("Expiry checks require a timezone-aware time")
     lifetime = metadata.tables["test_event_lifetimes"]
     expired_ids = connection.execute(
-        select(lifetime.c.competition_id).where(lifetime.c.expires_at <= now)
+        select(lifetime.c.competition_id).where(lifetime.c.expires_at <= now).with_for_update(skip_locked=True)
     ).scalars().all()
     for competition_id in expired_ids:
         delete_event(connection, metadata, competition_id)

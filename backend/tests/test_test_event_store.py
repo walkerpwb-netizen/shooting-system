@@ -5,7 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, event, insert, select
 
-from test_event_store import assert_separate_databases, delete_expired_events, event_metadata
+from test_event_store import assert_separate_databases, create_test_event, delete_expired_events, event_metadata
 
 
 class TestEventStoreTests(unittest.TestCase):
@@ -96,6 +96,40 @@ class TestEventStoreTests(unittest.TestCase):
         with self.test.begin() as conn:
             with self.assertRaises(ValueError):
                 delete_expired_events(conn, self.metadata, datetime(2026, 12, 10))
+
+    def test_creation_sets_prefix_and_48_hour_expiry_atomically(self):
+        values = {"name": "Zawody", "date": "2026-12-12", "location": "Test", "created_by": "o@example.test"}
+        with self.test.begin() as conn:
+            event_id, expires_at = create_test_event(conn, self.metadata, values, self.now)
+            self.assertEqual(expires_at, self.now + timedelta(hours=48))
+            row = conn.execute(select(self.metadata.tables["competitions"])).mappings().one()
+            self.assertEqual((row["id"], row["name"]), (event_id, "TEST Zawody"))
+            self.assertEqual(len(conn.execute(select(self.metadata.tables["test_event_lifetimes"])).all()), 1)
+        with self.assertRaisesRegex(RuntimeError, "rollback"):
+            with self.test.begin() as conn:
+                create_test_event(conn, self.metadata, values, self.now)
+                raise RuntimeError("rollback")
+        with self.test.connect() as conn:
+            self.assertEqual(len(conn.execute(select(self.metadata.tables["competitions"])).all()), 1)
+            self.assertEqual(len(conn.execute(select(self.metadata.tables["test_event_lifetimes"])).all()), 1)
+
+    def test_creation_rejects_dates_outside_local_48_hour_period(self):
+        values = {"name": "Zawody", "date": "2026-12-13", "location": "Test", "created_by": "o@example.test"}
+        with self.test.begin() as conn:
+            with self.assertRaises(ValueError):
+                create_test_event(conn, self.metadata, values, self.now)
+            self.assertEqual(conn.execute(select(self.metadata.tables["competitions"])).all(), [])
+
+    def test_creation_uses_warsaw_date_and_actual_48_hours_across_dst(self):
+        now = datetime(2026, 3, 28, 22, 30, tzinfo=timezone.utc)
+        values = {"name": "TEST Zawody", "date": "2026-03-31", "location": "Test", "created_by": "o@example.test"}
+        with self.test.begin() as conn:
+            event_id, expires_at = create_test_event(conn, self.metadata, values, now)
+            self.assertEqual(expires_at - now, timedelta(hours=48))
+            name = conn.execute(select(self.metadata.tables["competitions"].c.name).where(
+                self.metadata.tables["competitions"].c.id == event_id
+            )).scalar_one()
+            self.assertEqual(name, "TEST Zawody")
 
 
 if __name__ == "__main__":
