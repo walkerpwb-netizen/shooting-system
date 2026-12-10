@@ -76,8 +76,13 @@ class VirtualParticipantTests(unittest.TestCase):
             main.generate_test_participant(1, self.owner)
         self.assertEqual(full.exception.status_code, 400)
 
-    def test_only_published_competitions_are_supported(self):
-        for status in ("draft", "started", "completed"):
+    def test_generation_during_started_competition(self):
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["competitions"].update().values(status="started"))
+        self.test_creates_unconfirmed_virtual_shooter_only_in_test_database()
+
+    def test_draft_and_completed_competitions_are_not_supported(self):
+        for status in ("draft", "completed"):
             with self.isolated.begin() as c:
                 c.execute(self.metadata.tables["competitions"].update().values(status=status))
             with self.assertRaises(HTTPException) as error:

@@ -246,9 +246,9 @@ class TestEventCreationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             main.invite_test_event_judge(event_id, invitation, self.owner, self.db)
         main.publish_test_event(event_id, self.owner)
+        main.start_test_event(event_id, self.owner)
         virtual = main.generate_test_participant(event_id, self.owner)
         main.update_test_event_payment_status(event_id, virtual["participant_id"], main.ParticipantPaymentStatusData(checked_in=True, paid=True), self.owner, self.db)
-        main.start_test_event(event_id, self.owner)
         listed = main.get_judge_test_events(judge)
         self.assertEqual((len(listed), listed[0]["id"], listed[0]["is_test"]), (1, event_id, True))
         self.assertEqual(main.get_judge_test_events(User(email="other@example.test", role="judge")), [])

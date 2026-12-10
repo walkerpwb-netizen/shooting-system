@@ -14836,8 +14836,8 @@ def generate_test_participant(
             raise HTTPException(status_code=404, detail="Wydarzenie testowe nie istnieje")
         if not can_manage_competition(user, competition):
             raise HTTPException(status_code=403, detail="Brak dostępu")
-        if competition.status != "published" or is_training_event(competition):
-            raise HTTPException(status_code=400, detail="Generator jest dostępny w opublikowanych zawodach testowych")
+        if competition.status not in ("published", "started") or is_training_event(competition):
+            raise HTTPException(status_code=400, detail="Generator jest dostępny w opublikowanych i trwających zawodach testowych")
         count = db.query(CompetitionParticipant).filter(
             CompetitionParticipant.competition_id == competition.id, shooter_entry_filter()
         ).count()

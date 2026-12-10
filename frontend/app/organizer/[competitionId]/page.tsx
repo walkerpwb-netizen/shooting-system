@@ -1566,7 +1566,7 @@ function OrganizerCompetitionContent() {
                 >
                   Otwórz listę obecności i opłat
                 </Link>
-                {testMode && competition.status === "published" && !isTraining && <button type="button" onClick={generateVirtualParticipant} className="mb-4 w-full rounded-xl bg-fuchsia-700 py-3 font-bold text-white">Generuj zawodnika</button>}
+                {testMode && ["published", "started"].includes(competition.status) && !isTraining && <button type="button" onClick={generateVirtualParticipant} className="mb-4 w-full rounded-xl bg-fuchsia-700 py-3 font-bold text-white">Generuj zawodnika</button>}
                 {!testMode && !isTraining && canViewCompetitionResults(competition.status) && (
                   <Link
                     href={`/organizer/${competition.id}/results`}
