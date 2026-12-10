@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, event, insert, select
 
+from test_event_cleanup import cleanup_once
 from test_event_store import assert_separate_databases, create_test_event, delete_expired_events, event_metadata
 
 
@@ -91,6 +92,18 @@ class TestEventStoreTests(unittest.TestCase):
         with self.test.connect() as conn:
             self.assertEqual(conn.execute(select(self.metadata.tables["competitions"].c.id)).scalars().all(), [1])
             self.assertEqual(len(conn.execute(select(self.metadata.tables["discipline_results"])).all()), 1)
+
+    def test_cleanup_checks_isolation_and_removes_expired_event(self):
+        with self.test.begin() as conn:
+            self.seed(conn, 1, self.now)
+            self.seed(conn, 2, self.now + timedelta(seconds=1))
+        self.assertEqual(cleanup_once(self.main, self.test, self.now), 1)
+        with self.test.connect() as conn:
+            self.assertEqual(conn.execute(select(self.metadata.tables["competitions"].c.id)).scalars().all(), [2])
+        with self.assertRaises(ValueError):
+            cleanup_once(self.test, self.test, self.now)
+        with self.test.connect() as conn:
+            self.assertEqual(conn.execute(select(self.metadata.tables["competitions"].c.id)).scalars().all(), [2])
 
     def test_naive_time_is_rejected(self):
         with self.test.begin() as conn:
