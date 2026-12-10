@@ -2137,7 +2137,25 @@ function OrganizerContent() {
           </div>
 
           <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:justify-end">
-            {!adminClubId && <button type="button" role="switch" aria-checked={testMode} disabled={loading} onClick={() => { modeRef.current = !testMode; setShowCreateForm(false); resetForm(); setCompetitions([]); setMessage(""); setTestClock(Date.now()); setTestMode(!testMode); }} className="ui-button rounded-2xl bg-fuchsia-700 px-6 py-4 font-bold text-white">Tryb pracy: {testMode ? "testowy" : "normalny"}</button>}
+            {!adminClubId && (
+              <button
+                type="button"
+                role="switch"
+                aria-label="Tryb testowy"
+                aria-checked={testMode}
+                disabled={loading}
+                onClick={() => { modeRef.current = !testMode; setShowCreateForm(false); resetForm(); setCompetitions([]); setMessage(""); setTestClock(Date.now()); setTestMode(!testMode); }}
+                className="ui-button flex items-center justify-center gap-3 rounded-2xl border border-zinc-500 bg-zinc-900 px-5 py-3 text-white transition hover:border-fuchsia-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fuchsia-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span className="flex flex-col items-start text-left leading-tight">
+                  <span className="text-xs font-semibold text-zinc-300">Tryb pracy</span>
+                  <span className="font-bold">{testMode ? "Testowy" : "Normalny"}</span>
+                </span>
+                <span aria-hidden="true" className="relative h-8 w-14 shrink-0 rounded-full border-2 border-white/70 transition-colors" style={{ backgroundColor: testMode ? "#a21caf" : "#52525b" }}>
+                  <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full shadow-md transition-transform ${testMode ? "translate-x-6" : "translate-x-0"}`} style={{ backgroundColor: "#ffffff" }} />
+                </span>
+              </button>
+            )}
             {!adminClubId && <button type="button" onClick={() => router.push("/organizer/public-profile")} className="ui-button rounded-2xl bg-zinc-700 px-6 py-4 font-bold text-white hover:bg-zinc-600">Publiczna karta</button>}
             {adminClubId && (
               <button
