@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
+import TestEventName from "@/components/TestEventName";
 import { apiUrl } from "@/lib/api";
 import { authFetch, getAccessToken, isPzssClubAccount } from "@/lib/auth";
 
 type JudgeCompetition = {
+  expires_at?: string;
   id: number;
   name: string;
   date: string;
@@ -30,10 +32,11 @@ type JudgeDiscipline = {
   shooters_count: number;
 };
 
-export default function JudgeCompetitionPage() {
+function JudgeCompetitionContent() {
   const router = useRouter();
   const params = useParams<{ competitionId: string }>();
   const competitionId = Number(params.competitionId);
+  const testMode = useSearchParams().get("test") === "1";
 
   const [competitions, setCompetitions] = useState<JudgeCompetition[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,7 +58,7 @@ export default function JudgeCompetitionPage() {
     async function loadCompetitions() {
       try {
         const response = await authFetch(
-          apiUrl("/judge/competitions"),
+          apiUrl(testMode ? "/judge/test-events" : "/judge/competitions"),
           {}
         );
         const data = await response.json();
@@ -75,7 +78,7 @@ export default function JudgeCompetitionPage() {
     }
 
     loadCompetitions();
-  }, [router]);
+  }, [router, testMode]);
 
   const competition = useMemo(
     () => competitions.find((item) => item.id === competitionId),
@@ -94,7 +97,7 @@ export default function JudgeCompetitionPage() {
           </Link>
 
           <h1 className="mb-1 text-2xl font-bold leading-tight text-zinc-950 dark:text-white sm:mb-2 sm:text-5xl">
-            {competition?.name || "Konkurencje"}
+            {competition && testMode ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition?.name || "Konkurencje"}
           </h1>
 
           {competition && (
@@ -129,7 +132,7 @@ export default function JudgeCompetitionPage() {
               {competition.disciplines.map((discipline) => (
                 <Link
                   key={discipline.id}
-                  href={`/judge/${competition.id}/${discipline.id}`}
+                  href={`/judge/${competition.id}/${discipline.id}${testMode ? "?test=1" : ""}`}
                   className="block border border-zinc-800 bg-zinc-900 p-5 transition hover:border-green-700 hover:bg-green-950/30"
                 >
                   <div className="flex items-start justify-between gap-4">
@@ -176,4 +179,8 @@ export default function JudgeCompetitionPage() {
       </div>
     </main>
   );
+}
+
+export default function JudgeCompetitionPage() {
+  return <Suspense fallback={<p>Ładowanie konkurencji...</p>}><JudgeCompetitionContent /></Suspense>;
 }

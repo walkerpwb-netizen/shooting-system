@@ -3,9 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import L from "leaflet";
+import TestEventName from "@/components/TestEventName";
 import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 
 export type CompetitionMapItem = {
+  is_test?: boolean;
+  expires_at?: string;
   id: number;
   name: string;
   event_type?: "competition" | "training";
@@ -89,7 +92,7 @@ function detailsHref(competition: CompetitionMapItem, fallbackHrefBase: string) 
     ? "/trainings"
     : fallbackHrefBase;
 
-  return `${hrefBase}/${competition.id}`;
+  return `${hrefBase}/${competition.id}${competition.is_test ? "?test=1" : ""}`;
 }
 
 function detailsText(competition: CompetitionMapItem, fallbackLabel: string) {
@@ -148,10 +151,10 @@ export default function CompetitionSearchMap({
   );
   const activeLayer = mapLayers[layerMode];
   const iconByCompetitionId = useMemo(() => {
-    const icons = new Map<number, L.DivIcon>();
+    const icons = new Map<string, L.DivIcon>();
 
     mappedCompetitions.forEach((competition) => {
-      icons.set(competition.id, createCompetitionIcon(competition));
+      icons.set(`${competition.is_test ? "test" : "real"}-${competition.id}`, createCompetitionIcon(competition));
     });
 
     return icons;
@@ -217,14 +220,14 @@ export default function CompetitionSearchMap({
 
         {mappedCompetitions.map((competition) => (
           <Marker
-            key={competition.id}
-            icon={iconByCompetitionId.get(competition.id)}
+            key={`${competition.is_test ? "test" : "real"}-${competition.id}`}
+            icon={iconByCompetitionId.get(`${competition.is_test ? "test" : "real"}-${competition.id}`)}
             position={[competition.latitude as number, competition.longitude as number]}
           >
             <Popup>
               <div className="min-w-48 space-y-2 text-sm text-zinc-900">
                 <p className="font-bold">
-                  {competition.name}
+                  {competition.is_test ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
                 </p>
                 <p className="text-xs font-bold uppercase tracking-wide text-zinc-500">
                   {eventType(competition) === "training" ? "Szkolenie" : "Zawody"}

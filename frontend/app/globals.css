@@ -213,3 +213,11 @@ body {
     width: 100dvh;
   }
 }
+
+/* Organizer sandbox has a fixed palette in both system color schemes. */
+.organizer-test-mode { background: #260b42 !important; color: #fff2ff !important; }
+.organizer-test-mode :is(h1, h2, h3, p, label, summary) { color: #fff2ff !important; }
+.organizer-test-mode :is(section, div, aside, form)[class*="bg-"] { background-color: #45145b !important; color: #fff2ff !important; }
+.organizer-test-mode :is(input, textarea, select) { background-color: #160525 !important; border-color: #d15bff !important; color: #fff !important; }
+.organizer-test-mode :is(.bg-white, .dark\:bg-zinc-900, .dark\:bg-zinc-950, .bg-zinc-100, .dark\:bg-zinc-800) { background-color: #45145b !important; }
+.organizer-test-mode :is(.text-zinc-950, .text-zinc-700, .text-zinc-600, .dark\:text-white, .dark\:text-gray-300, .dark\:text-gray-400) { color: #fff2ff !important; }

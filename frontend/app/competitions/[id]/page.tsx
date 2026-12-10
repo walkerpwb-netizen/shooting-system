@@ -1,3 +1,4 @@
+import TestEventName from "@/components/TestEventName";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import JsonLd from "@/components/JsonLd";
 import { eventStructuredData } from "@/lib/structured-data";
@@ -20,7 +21,7 @@ type CompetitionPageProps = {
   params: Promise<{
     id: string;
   }>;
-  searchParams: Promise<{ join?: string }>;
+  searchParams: Promise<{ join?: string; test?: string }>;
 };
 
 type Discipline = {
@@ -51,6 +52,8 @@ type Participant = {
 };
 
 type Competition = {
+  is_test?: boolean;
+  expires_at?: string;
   id: number;
   name: string;
   description?: string;
@@ -83,15 +86,19 @@ function truncateDescription(value: string) {
     : value;
 }
 
-function getCompetition(id: string) {
-  return getPublicEvent<Competition>("competitions", id);
+function getCompetition(id: string, isTest = false) {
+  return getPublicEvent<Competition>("competitions", id, isTest);
 }
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: CompetitionPageProps): Promise<Metadata> {
   const { id } = await params;
-  const competition = await getCompetition(id);
+  const isTest = (await searchParams).test === "1";
+  const competition = await getCompetition(id, isTest);
+
+  if (isTest) return { title: "Wydarzenie testowe | System Strzelecki", robots: { index: false, follow: false } };
 
   if (!competition) {
     return {
@@ -128,8 +135,9 @@ export default async function CompetitionPage({
   searchParams,
 }: CompetitionPageProps) {
   const { id } = await params;
-  const { join } = await searchParams;
-  const competition = await getCompetition(id);
+  const { join, test } = await searchParams;
+  const isTest = test === "1";
+  const competition = await getCompetition(id, isTest);
 
   if (!competition) {
     notFound();
@@ -144,8 +152,8 @@ export default async function CompetitionPage({
 
   return (
     <main className="min-h-screen bg-white p-6 text-zinc-950 dark:bg-black dark:text-white sm:p-10">
-      <JsonLd data={eventStructuredData(competition, "competitions")} />
-      <Breadcrumbs items={[{ label: "Strona główna", path: "/" }, { label: "Zawody", path: "/competitions" }, { label: competition.name, path: `/competitions/${competition.id}` }]} />
+      {!isTest && <JsonLd data={eventStructuredData(competition, "competitions")} />}
+      <Breadcrumbs items={[{ label: "Strona główna", path: "/" }, { label: "Zawody", path: "/competitions" }, ...(!isTest ? [{ label: competition.name, path: `/competitions/${competition.id}` as const }] : [])]} />
       {["published", "started"].includes(competition.status) && <RegistrationCountdown
         registrationDeadline={competition.registration_deadline}
         participantsCount={competition.participants.length}
@@ -154,11 +162,11 @@ export default async function CompetitionPage({
 
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <h1 className="text-4xl font-bold">
-          {competition.name}
+          {isTest ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
         </h1>
       </div>
 
-      <CompetitionParticipationProvider competitionId={competition.id}>
+      <CompetitionParticipationProvider competitionId={competition.id} isTest={isTest}>
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="space-y-6">
           <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-4">
@@ -185,7 +193,7 @@ export default async function CompetitionPage({
               </p>
             )}
 
-            {competition.entry_fee ? (
+            {isTest ? <p>Udział w wydarzeniu testowym jest bezpłatny.</p> : competition.entry_fee ? (
               <p className="text-zinc-700 dark:text-gray-300">
                 Cena startowa: {competition.entry_fee} zł za całe zawody
               </p>
@@ -308,7 +316,7 @@ export default async function CompetitionPage({
                     </p>
                   ) : null}
 
-                  {!competition.entry_fee && (
+                  {!isTest && !competition.entry_fee && (
                     <p className="text-zinc-700 dark:text-gray-300">
                       Cena konkurencji: {discipline.entry_fee || "0"} zł
                     </p>
@@ -321,6 +329,7 @@ export default async function CompetitionPage({
 
         <JoinCompetitionPanel
           competitionId={competition.id}
+          isTest={isTest}
           openFromList={join === "1"}
           competitionName={competition.name}
           competitionOrganizerName={competition.organizer_full_name || ""}

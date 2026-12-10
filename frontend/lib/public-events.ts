@@ -8,7 +8,7 @@ const API_TIMEOUT_MS = 5_000;
 
 // Share the result (including failures) between metadata and the page within
 // one render, without caching a missing record or an outage across requests.
-const fetchPublicEvent = cache(async (collection: "competitions" | "trainings", id: string) => {
+const fetchPublicEvent = cache(async (collection: "competitions" | "trainings", id: string, isTest: boolean) => {
   // Event primary keys are positive PostgreSQL integers. Reject malformed and
   // out-of-range paths before they can become backend validation/database errors.
   if (!/^[1-9]\d*$/.test(id) || Number(id) > 2_147_483_647) {
@@ -18,7 +18,7 @@ const fetchPublicEvent = cache(async (collection: "competitions" | "trainings", 
   const signal = AbortSignal.timeout(API_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(apiUrl(`/${collection}/${id}`), {
+    response = await fetch(apiUrl(isTest ? `/public/test-events/${id}` : `/${collection}/${id}`), {
       cache: "no-store",
       signal,
     });
@@ -47,9 +47,10 @@ const fetchPublicEvent = cache(async (collection: "competitions" | "trainings", 
     throw new Error(`Public event API invalid response: ${collection}/${id}`);
   }
 
+  if (isTest && (!("event_type" in event) || event.event_type !== (collection === "trainings" ? "training" : "competition"))) return null;
   return event;
 });
 
-export async function getPublicEvent<T>(collection: "competitions" | "trainings", id: string): Promise<T | null> {
-  return fetchPublicEvent(collection, id) as Promise<T | null>;
+export async function getPublicEvent<T>(collection: "competitions" | "trainings", id: string, isTest = false): Promise<T | null> {
+  return fetchPublicEvent(collection, id, isTest) as Promise<T | null>;
 }

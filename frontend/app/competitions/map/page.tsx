@@ -65,7 +65,13 @@ async function getCompetitions() {
     ? await trainingsResponse.json()
     : [];
 
-  return [...competitions, ...trainings];
+  const testEvents = await Promise.all(["competition", "training"].map(async (eventType) => {
+    try {
+      const response = await fetch(apiUrl(`/public/test-events?event_type=${eventType}`), { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      return response.ok ? await response.json() : [];
+    } catch { return []; }
+  }));
+  return [...competitions, ...trainings, ...testEvents.flat()];
 }
 
 export default async function CompetitionsMapPage({

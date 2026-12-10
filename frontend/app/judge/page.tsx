@@ -5,10 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import TestEventName from "@/components/TestEventName";
 import { apiUrl } from "@/lib/api";
 import { authFetch, getAccessToken, isPzssClubAccount } from "@/lib/auth";
 
 type JudgeCompetition = {
+  is_test?: boolean;
+  expires_at?: string;
   id: number;
   name: string;
   date: string;
@@ -55,7 +58,10 @@ export default function JudgePage() {
           return;
         }
 
-        setCompetitions(data);
+        const testResponse = await authFetch(apiUrl("/judge/test-events")).catch(() => null);
+        const testData = testResponse?.ok ? await testResponse.json() : [];
+        if (!testResponse?.ok) setMessage("Nie udało się pobrać wydarzeń testowych.");
+        setCompetitions([...data, ...testData]);
       } catch (error) {
         console.error(error);
         setMessage("Błąd połączenia z serwerem ❌");
@@ -103,8 +109,8 @@ export default function JudgePage() {
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
               {competitions.map((competition) => (
                 <Link
-                  key={competition.id}
-                  href={`/judge/${competition.id}`}
+                  key={`${competition.is_test ? "test" : "real"}-${competition.id}`}
+                  href={`/judge/${competition.id}${competition.is_test ? "?test=1" : ""}`}
                   className="relative block overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 p-5 transition hover:border-green-700 hover:bg-green-950/30"
                 >
                   {competition.organizer_logo && (
@@ -120,7 +126,7 @@ export default function JudgePage() {
 
                   <div className="relative z-10 flex items-start justify-between gap-4">
                     <h3 className="text-2xl font-bold text-white">
-                      {competition.name}
+                      {competition.is_test ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
                     </h3>
 
                     {competition.is_head_judge && (

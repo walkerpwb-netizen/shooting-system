@@ -3,9 +3,10 @@
 import type { DragEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
+import TestEventName from "@/components/TestEventName";
 import DisciplineDescription from "@/app/components/DisciplineDescription";
 import { apiUrl } from "@/lib/api";
 import { authFetch, getAccessToken, isAdmin, isOrganizer } from "@/lib/auth";
@@ -20,6 +21,7 @@ import { getDirectionsHref, hasMapCoordinates } from "@/lib/maps";
 import { manualClubDiscount } from "@/lib/manual-club-discount";
 
 type Competition = {
+  expires_at?: string;
   id: number;
   name: string;
   event_type?: "competition" | "training";
@@ -234,12 +236,18 @@ function isValidManualBirthDate(value: string) {
   );
 }
 
-export default function OrganizerCompetitionPage() {
+function OrganizerCompetitionContent() {
   const router = useRouter();
   const params = useParams<{ competitionId: string }>();
   const competitionId = Number(params.competitionId);
+  const testMode = useSearchParams().get("test") === "1";
 
   const [competition, setCompetition] = useState<Competition | null>(null);
+  const [participantSearch, setParticipantSearch] = useState("");
+  const [participantMatches, setParticipantMatches] = useState<{id: number; display_name: string}[]>([]);
+  const [selectedParticipant, setSelectedParticipant] = useState<number | null>(null);
+  const [selectedTestDisciplines, setSelectedTestDisciplines] = useState<number[]>([]);
+  const [participantBusy, setParticipantBusy] = useState(false);
   const isTraining = competition?.event_type === "training";
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -282,7 +290,7 @@ export default function OrganizerCompetitionPage() {
 
     try {
       const response = await authFetch(
-        apiUrl(`/organizer/competitions/${competitionId}`),
+        apiUrl(testMode ? `/test-events/${competitionId}` : `/organizer/competitions/${competitionId}`),
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -304,7 +312,7 @@ export default function OrganizerCompetitionPage() {
     } finally {
       setLoading(false);
     }
-  }, [competitionId]);
+  }, [competitionId, testMode]);
 
   useEffect(() => {
     if (!isOrganizer()) {
@@ -721,7 +729,7 @@ export default function OrganizerCompetitionPage() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/organizer/judges/search?competition_id=${competition.id}&query=${encodeURIComponent(searchQuery)}`),
+        apiUrl(testMode ? `/test-events/${competition.id}/judges/search?query=${encodeURIComponent(searchQuery)}` : `/organizer/judges/search?competition_id=${competition.id}&query=${encodeURIComponent(searchQuery)}`),
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -795,7 +803,7 @@ export default function OrganizerCompetitionPage() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/competitions/${competition.id}/judge-invitations`),
+        apiUrl(`${testMode ? "/test-events" : "/competitions"}/${competition.id}/judge-invitations`),
         {
           method: "POST",
           headers: {
@@ -1122,18 +1130,65 @@ export default function OrganizerCompetitionPage() {
     ? getDirectionsHref(competition.latitude as number, competition.longitude as number)
     : "";
 
+  async function searchTestParticipants() {
+    if (!competition || !testMode) return;
+    setParticipantBusy(true);
+    try {
+      const response = await authFetch(apiUrl(`/test-events/${competition.id}/participants/search?query=${encodeURIComponent(participantSearch.trim())}`));
+      const data = await response.json();
+      if (!response.ok) { setMessage(data.detail || "Nie udało się wyszukać zawodnika."); return; }
+      setParticipantMatches(data);
+      setSelectedParticipant(null);
+      if (!data.length) setMessage("Nie znaleziono zawodnika z aktywnym, kompletnym profilem.");
+    } catch { setMessage("Błąd połączenia z serwerem."); }
+    finally { setParticipantBusy(false); }
+  }
+
+  async function addTestParticipant() {
+    if (!competition || !testMode || selectedParticipant === null) return;
+    if (!isTraining && !selectedTestDisciplines.length) { setMessage("Wybierz co najmniej jedną konkurencję."); return; }
+    setParticipantBusy(true);
+    try {
+      const disciplines = competition.disciplines.filter((discipline) => selectedTestDisciplines.includes(discipline.id)).map((discipline) => ({
+        discipline_id: discipline.id, ammo_type: "own",
+        division: discipline.fixed_division || (isDynamicStageDisciplineType(discipline.discipline_type) ? getDynamicDisciplineDivisions(discipline.discipline_type)[0] || "" : ""),
+        power_factor: discipline.fixed_power_factor || (isDynamicStageDisciplineType(discipline.discipline_type) ? "minor" : ""),
+      }));
+      const response = await authFetch(apiUrl(`/test-events/${competition.id}/participants/${selectedParticipant}`), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ disciplines }),
+      });
+      const data = await response.json();
+      if (!response.ok) { setMessage(data.detail || "Nie udało się dodać zawodnika."); return; }
+      setMessage("Dodano zawodnika do wydarzenia testowego bez opłat.");
+      setSelectedParticipant(null); setParticipantMatches([]); setParticipantSearch(""); setSelectedTestDisciplines([]);
+      await fetchOrganizerCompetition();
+    } catch { setMessage("Błąd połączenia z serwerem."); }
+    finally { setParticipantBusy(false); }
+  }
+
+  async function generateVirtualParticipant() {
+    if (!competition || !testMode) return;
+    try {
+      const response = await authFetch(apiUrl(`/test-events/${competition.id}/virtual-participants`), { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) { setMessage(data.detail || "Nie udało się wygenerować zawodnika."); return; }
+      setMessage("Wygenerowano zawodnika testowego.");
+      await fetchOrganizerCompetition();
+    } catch { setMessage("Błąd połączenia z serwerem."); }
+  }
+
   return (
-    <main className="min-h-screen px-6 py-10">
+    <main className={`min-h-screen px-6 py-10 ${testMode ? "organizer-test-mode" : ""}`}>
       <div className="w-full">
         <div className="mb-8">
           <Link
-            href="/organizer"
+            href={testMode ? "/organizer?test=1" : "/organizer"}
             className="inline-flex mb-5 bg-red-700 hover:bg-red-600 text-white px-5 py-3 rounded-xl font-bold shadow-lg shadow-red-950/30 transition"
           >
             Wróć do panelu organizatora
           </Link>
 
-          {competition && isAdmin() && (
+          {competition && isAdmin() && !testMode && (
             <Link
               href={`/organizer?admin_edit_competition_id=${competition.id}`}
               className="ml-0 inline-flex bg-green-700 hover:bg-green-600 text-white px-5 py-3 rounded-xl font-bold shadow-lg shadow-green-950/30 transition sm:ml-3"
@@ -1143,7 +1198,7 @@ export default function OrganizerCompetitionPage() {
           )}
 
           <h1 className="text-5xl font-bold text-white mb-2">
-            {competition?.name || "Szczegóły wydarzenia"}
+            {competition && testMode ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition?.name || "Szczegóły wydarzenia"}
           </h1>
 
           {competition && (
@@ -1186,7 +1241,7 @@ export default function OrganizerCompetitionPage() {
             <section className="bg-white rounded-3xl p-6 text-black shadow-xl">
               <div className="flex items-center justify-between gap-4 mb-5">
                 <h2 className="text-3xl font-bold">
-                  {competition.name}
+                  {testMode ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
                 </h2>
 
                 <span className="bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full text-sm font-semibold">
@@ -1280,12 +1335,12 @@ export default function OrganizerCompetitionPage() {
                         <p className="font-bold">
                           {discipline.name}
                         </p>
-                        <Link
+                        {!testMode && <Link
                           href={`/judge/${competition.id}/${discipline.id}?test=organizer`}
                           className="inline-flex shrink-0 items-center justify-center rounded-lg bg-green-700 px-3 py-2 text-sm font-bold text-white transition hover:bg-green-600"
                         >
                           Testuj sędziowanie
-                        </Link>
+                        </Link>}
                       </div>
                       <DisciplineDescription description={discipline.description} />
                       <p className="text-gray-700 text-sm mt-2">
@@ -1353,14 +1408,14 @@ export default function OrganizerCompetitionPage() {
                           </p>
                         </div>
 
-                        <button
+                        {!testMode && <button
                           type="button"
                           onClick={() => removeJudgeAssignment(assignment)}
                           className="bg-red-700 hover:bg-red-600 text-white w-8 h-8 rounded-full font-black leading-none transition"
                           aria-label="Usuń przypisanie sędziego"
                         >
                           ×
-                        </button>
+                        </button>}
                       </div>
                     ))}
                   </div>
@@ -1546,14 +1601,26 @@ export default function OrganizerCompetitionPage() {
                   </span>
                 </div>
 
-                <Link
+                {!testMode && <Link
                   href={`/organizer/${competition.id}/payments`}
                   className="block w-full bg-green-700 hover:bg-green-600 text-white text-center py-3 rounded-xl font-bold mb-4 transition"
                 >
                   Otwórz listę obecności i opłat
-                </Link>
+                </Link>}
+                {testMode && competition.status === "published" && !isTraining && <button type="button" onClick={generateVirtualParticipant} className="mb-4 w-full rounded-xl bg-fuchsia-700 py-3 font-bold text-white">Generuj zawodnika</button>}
+                {testMode && ["published", "started"].includes(competition.status) && <details className="mb-4 rounded-xl border border-fuchsia-300 p-4">
+                  <summary className="cursor-pointer font-bold">Dodaj istniejącego zawodnika</summary>
+                  <p className="my-2 text-sm">Wyszukaj aktywną osobę po imieniu i nazwisku. Zapis jest testowy i bezpłatny.</p>
+                  <div className="flex gap-2"><input aria-label="Imię i nazwisko zawodnika" value={participantSearch} onChange={(event) => setParticipantSearch(event.target.value)} className="min-w-0 flex-1 rounded border p-2" /><button type="button" disabled={participantBusy} onClick={searchTestParticipants} className="rounded bg-fuchsia-700 px-3 text-white">Szukaj</button></div>
+                  {participantMatches.map((participant) => <label key={participant.id} className="mt-2 flex gap-2"><input type="radio" name="test-participant" checked={selectedParticipant === participant.id} onChange={() => setSelectedParticipant(participant.id)} />{participant.display_name}</label>)}
+                  {selectedParticipant !== null && <div className="mt-3 space-y-2">
+                    {competition.disciplines.map((discipline) => <label key={discipline.id} className="flex gap-2"><input type="checkbox" checked={selectedTestDisciplines.includes(discipline.id)} onChange={(event) => setSelectedTestDisciplines((current) => event.target.checked ? [...current, discipline.id] : current.filter((id) => id !== discipline.id))} />{discipline.name}</label>)}
+                    {competition.disciplines.some((discipline) => selectedTestDisciplines.includes(discipline.id) && isDynamicStageDisciplineType(discipline.discipline_type)) && <p className="text-sm">W konkurencjach dynamicznych użyta zostanie pierwsza dostępna dywizja i Minor, o ile nie ustawiono wartości stałych.</p>}
+                    <button type="button" disabled={participantBusy} onClick={addTestParticipant} className="w-full rounded bg-fuchsia-700 p-2 font-bold text-white">Dodaj do wydarzenia testowego</button>
+                  </div>}
+                </details>}
 
-                {!isTraining && canViewCompetitionResults(competition.status) && (
+                {!testMode && !isTraining && canViewCompetitionResults(competition.status) && (
                   <Link
                     href={`/organizer/${competition.id}/results`}
                     className="block w-full bg-zinc-900 hover:bg-zinc-800 text-white text-center py-3 rounded-xl font-bold mb-4 transition"
@@ -1562,7 +1629,7 @@ export default function OrganizerCompetitionPage() {
                   </Link>
                 )}
 
-                {!isTraining && squadDisciplines.length > 0 && (
+                {!testMode && !isTraining && squadDisciplines.length > 0 && (
                   <div className="mb-4 rounded-2xl border border-gray-200 bg-gray-50 p-4">
                     <div className="mb-4">
                       <h3 className="text-xl font-bold">
@@ -1834,7 +1901,7 @@ export default function OrganizerCompetitionPage() {
                   </div>
                 )}
 
-                {!isTraining && competition.status === "started" && (
+                {!testMode && !isTraining && competition.status === "started" && (
                   <div className="mb-4">
                     <button
                       type="button"
@@ -2158,12 +2225,12 @@ export default function OrganizerCompetitionPage() {
                           key={participant.id}
                           className="bg-gray-100 rounded-xl px-3 py-2 grid grid-cols-[1fr_auto_auto] gap-3 items-center"
                         >
-                          <Link
+                          {testMode ? <span className="font-semibold text-gray-900">{participant.display_name}</span> : <Link
                             href={`/profile/${participant.id}`}
                             className="font-semibold text-gray-900 transition hover:text-green-700"
                           >
                             {participant.display_name}
-                          </Link>
+                          </Link>}
 
                           <p className={isConfirmed
                             ? "font-black text-green-700"
@@ -2174,14 +2241,14 @@ export default function OrganizerCompetitionPage() {
                               : formatFee(parseFee(participant.total_fee))}
                           </p>
 
-                          <button
+                          {!testMode && <button
                             type="button"
                             onClick={() => removeParticipant(participant)}
                             className="bg-red-700 hover:bg-red-600 text-white w-8 h-8 rounded-full font-black leading-none transition"
                             aria-label={isTraining ? "Usuń uczestnika z listy szkolenia" : "Usuń zawodnika z listy zawodów"}
                           >
                             ×
-                          </button>
+                          </button>}
                         </div>
                       );
                     })}
@@ -2194,4 +2261,8 @@ export default function OrganizerCompetitionPage() {
       </div>
     </main>
   );
+}
+
+export default function OrganizerCompetitionPage() {
+  return <Suspense fallback={<p>Ładowanie wydarzenia...</p>}><OrganizerCompetitionContent /></Suspense>;
 }

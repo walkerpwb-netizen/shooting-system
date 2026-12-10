@@ -2,10 +2,11 @@
 
 import Image from "next/image";
 import dynamic from "next/dynamic";
-import { Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import SocialMediaIcons from "@/components/SocialMediaIcons";
+import TestEventName from "@/components/TestEventName";
 import { apiUrl } from "@/lib/api";
 import PzssOfficialsDialog, { type PzssOfficials } from "@/components/PzssOfficialsDialog";
 import { getShootingRanges, type ShootingRange } from "@/lib/shooting-ranges";
@@ -23,6 +24,8 @@ import {
 } from "@/lib/disciplines";
 
 type Competition = {
+  is_test?: boolean;
+  expires_at?: string;
   has_pzss_communique: boolean;
   id: number;
   name: string;
@@ -623,6 +626,9 @@ function OrganizerContent() {
     ? `?admin_club_id=${encodeURIComponent(adminClubId)}`
     : "";
 
+  const [testMode, setTestMode] = useState(searchParams.get("test") === "1");
+  const [testClock, setTestClock] = useState(() => Date.now());
+  const modeRef = useRef(testMode);
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [activeTab, setActiveTab] = useState<OrganizerTab>("current");
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -736,6 +742,7 @@ function OrganizerContent() {
     const normalizedFilter = competitionNameFilter.trim().toLowerCase();
 
     return competitions
+      .filter((competition) => Boolean(competition.is_test) === testMode)
       .filter((competition) =>
         activeTab === "history"
           ? competition.status === "completed"
@@ -761,6 +768,7 @@ function OrganizerContent() {
     activeTab,
     competitionNameFilter,
     competitions,
+    testMode,
   ]);
 
   function showPremiumPublicationLimitDialog(detail: string) {
@@ -773,6 +781,10 @@ function OrganizerContent() {
   }
 
   const organizerApiUrl = useCallback((path: string) => {
+    if (testMode) {
+      if (path === "/my-competitions") path = "/test-events";
+      else if (path === "/competitions" || path.startsWith("/competitions/")) path = path.replace("/competitions", "/test-events");
+    }
     if (!adminClubId) {
       return apiUrl(path);
     }
@@ -781,7 +793,7 @@ function OrganizerContent() {
     url.searchParams.set("admin_club_id", adminClubId);
 
     return url.toString();
-  }, [adminClubId]);
+  }, [adminClubId, testMode]);
 
   useEffect(() => {
     if (!showCreateForm || isTrainingForm) return;
@@ -933,7 +945,7 @@ function OrganizerContent() {
         return;
       }
 
-      setCompetitions(data);
+      setCompetitions(data.filter((item: Competition) => Boolean(item.is_test) === testMode));
     } catch (error) {
       console.error(error);
     }
@@ -961,7 +973,7 @@ function OrganizerContent() {
           return;
         }
 
-        setCompetitions(data);
+        setCompetitions(data.filter((item: Competition) => Boolean(item.is_test) === testMode));
       } catch (error) {
         console.error(error);
       }
@@ -972,10 +984,10 @@ function OrganizerContent() {
     return () => {
       ignore = true;
     };
-  }, [organizerApiUrl, router]);
+  }, [organizerApiUrl, router, testMode]);
 
-  async function fetchOrganizerCompetitionDetails(competitionId: number) {
-    const response = await authFetch(apiUrl(`/organizer/competitions/${competitionId}`));
+  const fetchOrganizerCompetitionDetails = useCallback(async (competitionId: number) => {
+    const response = await authFetch(apiUrl(testMode ? `/test-events/${competitionId}` : `/organizer/competitions/${competitionId}`));
     const data = await response.json();
 
     if (!response.ok) {
@@ -983,7 +995,7 @@ function OrganizerContent() {
     }
 
     return data as Competition;
-  }
+  }, [testMode]);
 
   function populateCompetitionEditForm(competitionDetails: Competition) {
     const canEditDisciplines = competitionDetails.status === "draft";
@@ -1324,7 +1336,7 @@ function OrganizerContent() {
     }
 
     const confirmed = window.confirm(
-      "Czy na pewno chcesz rozpocząć zawody? Po rozpoczęciu edycja i usunięcie będą zablokowane dla organizatora."
+      testMode ? "Czy na pewno chcesz rozpocząć zawody testowe?" : "Czy na pewno chcesz rozpocząć zawody? Po rozpoczęciu edycja i usunięcie będą zablokowane dla organizatora."
     );
 
     if (!confirmed) {
@@ -1473,6 +1485,7 @@ function OrganizerContent() {
     try {
       setMessage("Ładuję szczegóły zawodów...");
       const competitionDetails = await fetchOrganizerCompetitionDetails(competition.id);
+      if (modeRef.current !== testMode) return;
 
       if (competitionDetails.status !== "draft" && !isAdminUser) {
         setMessage("Opublikowanych, rozpoczętych lub zakończonych zawodów nie można edytować ❌");
@@ -1487,7 +1500,7 @@ function OrganizerContent() {
   }
 
   useEffect(() => {
-    if (!adminEditCompetitionId || !isAdminUser || editingCompetitionId === adminEditCompetitionId) {
+    if (testMode || !adminEditCompetitionId || !isAdminUser || editingCompetitionId === adminEditCompetitionId) {
       return;
     }
 
@@ -1517,7 +1530,7 @@ function OrganizerContent() {
     return () => {
       ignore = true;
     };
-  }, [adminEditCompetitionId, editingCompetitionId, isAdminUser]);
+  }, [adminEditCompetitionId, editingCompetitionId, fetchOrganizerCompetitionDetails, isAdminUser, testMode]);
 
   function handleToggleForm(nextEventType: EventType = "competition") {
     if (showCreateForm) {
@@ -2105,7 +2118,7 @@ function OrganizerContent() {
   }
 
   return (
-    <main className="min-h-screen px-4 py-8 md:p-10">
+    <main className={`min-h-screen px-4 py-8 md:p-10 ${testMode ? "organizer-test-mode" : ""}`}>
 
       <div className="w-full">
 
@@ -2124,6 +2137,7 @@ function OrganizerContent() {
           </div>
 
           <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:justify-end">
+            {!adminClubId && <button type="button" role="switch" aria-checked={testMode} disabled={loading} onClick={() => { modeRef.current = !testMode; setShowCreateForm(false); resetForm(); setCompetitions([]); setMessage(""); setTestClock(Date.now()); setTestMode(!testMode); }} className="ui-button rounded-2xl bg-fuchsia-700 px-6 py-4 font-bold text-white">Tryb pracy: {testMode ? "testowy" : "normalny"}</button>}
             {!adminClubId && <button type="button" onClick={() => router.push("/organizer/public-profile")} className="ui-button rounded-2xl bg-zinc-700 px-6 py-4 font-bold text-white hover:bg-zinc-600">Publiczna karta</button>}
             {adminClubId && (
               <button
@@ -2179,6 +2193,7 @@ function OrganizerContent() {
 
         </div>
 
+        {testMode && <p className="mb-6 rounded-xl border border-fuchsia-400 bg-fuchsia-950 p-5 text-white">Pracujesz w trybie testowym. Możesz tworzyć i publikować zawody oraz szkolenia, dodawać prawdziwych i generować wirtualnych zawodników oraz przypisywać sędziów. Sędziowie mogą ćwiczyć wprowadzanie wyników ze swojego profilu. Wydarzenia znikają po 48 godzinach; wyniki nie wpływają na punkty, statystyki ani rankingi.</p>}
         {!showCreateForm && (
           <div className="flex flex-wrap items-center gap-3 mb-8">
             <button
@@ -2243,6 +2258,8 @@ function OrganizerContent() {
               <input
                 id="competition-date"
                 type="date"
+                min={testMode ? new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(testClock)) : undefined}
+                max={testMode ? new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(testClock + 48 * 60 * 60 * 1000)) : undefined}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 aria-label={eventLabels.dateAria}
@@ -3758,11 +3775,11 @@ function OrganizerContent() {
                     ? Math.max(competition.min_participants - shootersCount, 0)
                     : 0;
                   const missingJudgesCount = competition.missing_judge_disciplines?.length || 0;
-                  const canStartByDate = isCompetitionDateReached(competition.date);
+                  const canStartByDate = testMode || isCompetitionDateReached(competition.date);
                   const startBlockedByMinParticipants = Boolean(
                     competition.min_participants && missingMinParticipants > 0
                   );
-                  const canCancelPublishedEvent = Boolean(
+                  const canCancelPublishedEvent = !testMode && Boolean(
                     competition.status === "published"
                     && shootersCount > 0
                   );
@@ -3810,7 +3827,7 @@ function OrganizerContent() {
                       </div>
 
                       <p className="truncate text-base font-bold text-zinc-950 dark:text-white">
-                        {competition.name}
+                        {testMode ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
                       </p>
 
                       <p className="mt-1 text-xs text-zinc-600 dark:text-gray-400">
@@ -3865,7 +3882,7 @@ function OrganizerContent() {
                     <div className="relative z-10 flex flex-wrap gap-2 lg:justify-end">
                       <button
                         type="button"
-                        onClick={() => router.push(`/organizer/${competition.id}${adminClubQuery}`)}
+                        onClick={() => router.push(`/organizer/${competition.id}${testMode ? "?test=1" : adminClubQuery}`)}
                         className="ui-button bg-zinc-700 hover:bg-zinc-600 text-white px-4 py-2 rounded-xl font-semibold"
                       >
                         Szczegóły
@@ -3874,21 +3891,21 @@ function OrganizerContent() {
                       {!isTrainingEvent && (
                         <button
                           type="button"
-                          onClick={() => router.push(`/organizer/${competition.id}${adminClubQuery}#judges`)}
+                          onClick={() => router.push(`/organizer/${competition.id}${testMode ? "?test=1" : adminClubQuery}#judges`)}
                           className="ui-button bg-emerald-800 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-semibold"
                         >
                           Sędziowie
                         </button>
                       )}
 
-                      <button
+                      {!testMode && <button
                         type="button"
                         onClick={() => setCopyDialogCompetition(competition)}
                         disabled={copyingCompetitionId === competition.id}
                         className="ui-button bg-violet-700 hover:bg-violet-600 disabled:bg-gray-500 disabled:cursor-not-allowed text-white px-4 py-2 rounded-xl font-semibold"
                       >
                         {copyingCompetitionId === competition.id ? "Kopiuję..." : "Kopiuj"}
-                      </button>
+                      </button>}
 
                       {competition.status === "draft" && (
                         <button
@@ -3957,7 +3974,7 @@ function OrganizerContent() {
                         </button>
                       )}
 
-                      {canViewCompetitionResults(competition.status) && (
+                      {!testMode && canViewCompetitionResults(competition.status) && (
                         <button
                           type="button"
                           onClick={() => router.push(`/organizer/${competition.id}/results${adminClubQuery}`)}
@@ -3967,7 +3984,9 @@ function OrganizerContent() {
                         </button>
                       )}
 
-                      {competition.status === "completed" ? (
+                      {testMode ? (
+                        <button type="button" onClick={() => handleDeleteCompetition(competition.id)} className="ui-button bg-red-700 hover:bg-red-600 text-white px-4 py-2 rounded-xl font-semibold">Usuń</button>
+                      ) : competition.status === "completed" ? (
                         <>
                           <button
                             type="button"

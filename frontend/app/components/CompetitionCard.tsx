@@ -3,9 +3,12 @@
 import Image from "next/image";
 import Link from "next/link";
 
+import TestEventName from "@/components/TestEventName";
 import ShareCompetitionButton from "./ShareCompetitionButton";
 
 type CompetitionCardProps = {
+  isTest?: boolean;
+  expiresAt?: string;
   id: number;
   name: string;
   date: string;
@@ -26,6 +29,8 @@ type CompetitionCardProps = {
 };
 
 export default function CompetitionCard({
+  isTest = false,
+  expiresAt,
   id,
   name,
   date,
@@ -111,7 +116,7 @@ export default function CompetitionCard({
         </div>
 
         <p className="truncate text-base font-bold text-zinc-950 dark:text-white">
-          {name}
+          {isTest ? <TestEventName name={name} expiresAt={expiresAt} /> : name}
         </p>
 
         <p className="mt-1 text-xs text-zinc-600 dark:text-gray-400">
@@ -137,6 +142,7 @@ export default function CompetitionCard({
         {status === "published" && (
           <ShareCompetitionButton
             competitionId={id}
+            isTest={isTest}
             hrefBase={detailsHrefBase}
             title={shareTitle || (isTraining ? "Skopiuj link do szkolenia" : "Skopiuj link do zawodów")}
           />
@@ -144,7 +150,7 @@ export default function CompetitionCard({
 
         {joinedAsJudge && ["published", "started"].includes(status) && (
           <Link
-            href={`/judge/${id}`}
+            href={`/judge/${id}${isTest ? "?test=1" : ""}`}
             className="ui-button rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white transition hover:bg-blue-600"
           >
             {isTraining ? "Obsługuj szkolenie" : "Sędziuj zawody"}
@@ -153,7 +159,7 @@ export default function CompetitionCard({
 
         {showJoinButton && status === "published" && (
           <Link
-            href={`${detailsHrefBase}/${id}?join=1`}
+            href={`${detailsHrefBase}/${id}?${isTest ? "test=1&" : ""}join=1`}
             className="ui-button rounded-xl bg-green-800 px-4 py-2 font-semibold text-white transition hover:bg-green-700"
           >
             Zapisz się
@@ -161,7 +167,7 @@ export default function CompetitionCard({
         )}
 
         <Link
-          href={`${detailsHrefBase}/${id}`}
+          href={`${detailsHrefBase}/${id}${isTest ? "?test=1" : ""}`}
           className="ui-button bg-green-800 hover:bg-green-700 transition text-white px-4 py-2 rounded-xl font-semibold"
         >
           Szczegóły

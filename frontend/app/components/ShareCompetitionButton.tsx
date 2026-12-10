@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 type ShareCompetitionButtonProps = {
+  isTest?: boolean;
   competitionId: number;
   hrefBase?: string;
   title?: string;
@@ -23,6 +24,7 @@ function copyWithFallback(value: string) {
 }
 
 export default function ShareCompetitionButton({
+  isTest = false,
   competitionId,
   hrefBase = "/competitions",
   title = "Skopiuj link do zawodów",
@@ -45,7 +47,7 @@ export default function ShareCompetitionButton({
   }, [copied]);
 
   async function copyCompetitionLink() {
-    const link = `${window.location.origin}${hrefBase}/${competitionId}`;
+    const link = `${window.location.origin}${hrefBase}/${competitionId}${isTest ? "?test=1" : ""}`;
 
     try {
       if (navigator.clipboard) {

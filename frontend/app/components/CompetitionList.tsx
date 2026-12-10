@@ -8,6 +8,8 @@ import { apiUrl } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 
 export type CompetitionListItem = {
+  is_test?: boolean;
+  expires_at?: string;
   id: number;
   name: string;
   event_type?: "competition" | "training";
@@ -117,7 +119,9 @@ export default function CompetitionList({
         }
 
         const data = await response.json();
-        setEntryTypes(data || {});
+        const testResponse = await fetch(apiUrl("/test-events/my-entries"), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+        const testData: Record<string, string> = testResponse?.ok ? await testResponse.json() : {};
+        setEntryTypes({ ...(data || {}), ...Object.fromEntries(Object.entries(testData).map(([id, entry]) => [`test:${id}`, entry])) });
       } catch (error) {
         console.error(error);
       } finally {
@@ -133,7 +137,7 @@ export default function CompetitionList({
 
     return competitions
       .filter((competition) => (
-        !onlyMyEntries || Boolean(entryTypes[String(competition.id)])
+        !onlyMyEntries || Boolean(entryTypes[`${competition.is_test ? "test:" : ""}${competition.id}`])
       ))
       .filter((competition) =>
         competition.name.toLowerCase().includes(normalizedFilter)
@@ -210,7 +214,9 @@ export default function CompetitionList({
         <div>
           {visibleCompetitions.map((competition) => (
             <CompetitionCard
-              key={competition.id}
+              key={`${competition.is_test ? "test" : "real"}-${competition.id}`}
+              isTest={competition.is_test}
+              expiresAt={competition.expires_at}
               id={competition.id}
               name={competition.name}
               date={competition.date}
@@ -224,7 +230,7 @@ export default function CompetitionList({
               pzssLicenseCalendar={competition.pzss_license_calendar}
               shootersCount={competition.shooters_count}
               disciplinesCount={competition.disciplines_count}
-              entryType={entryTypes[String(competition.id)] || ""}
+              entryType={entryTypes[`${competition.is_test ? "test:" : ""}${competition.id}`] || ""}
               detailsHrefBase={detailsHrefBase}
               shareTitle={labels?.shareTitle}
               showJoinButton={showJoinButton}

@@ -14062,6 +14062,45 @@ def invite_test_event_judge(
         return {"message": "Sędzia został przypisany do wydarzenia testowego", "judge": judge_search_response(judge, licensed)}
 
 
+@app.get("/test-events/{competition_id}/participants/search")
+def search_test_event_participants(
+    competition_id: int, query: str = "",
+    user: User = Depends(get_current_organizer), db=Depends(get_db),
+):
+    search_value = normalize_unique_key(query)
+    if len(search_value) < 2:
+        raise HTTPException(status_code=400, detail="Wpisz co najmniej dwie litery imienia lub nazwiska")
+    with Session(isolated_test_engine()) as test_db:
+        locked_owned_test_event(test_db, competition_id, user)
+        parts = search_value.split()
+        matches = []
+        for candidate in db.query(User).filter(User.is_active == 1).order_by(User.last_name, User.first_name):
+            if is_pzss_club_account(candidate) or not is_profile_complete(candidate):
+                continue
+            names = normalize_unique_key(f"{candidate.first_name or ''} {candidate.last_name or ''}").split()
+            if all(any(name.startswith(part) for name in names) for part in parts):
+                matches.append({"id": candidate.id, "display_name": f"{candidate.last_name} {candidate.first_name}"})
+                if len(matches) == 20:
+                    break
+        return matches
+
+
+@app.post("/test-events/{competition_id}/participants/{participant_user_id}")
+def add_real_test_event_participant(
+    competition_id: int, participant_user_id: int, data: JoinCompetitionData,
+    user: User = Depends(get_current_organizer), db=Depends(get_db),
+):
+    # User accounts are read from production; all registration writes stay isolated.
+    with Session(isolated_test_engine()) as test_db:
+        locked_owned_test_event(test_db, competition_id, user)
+    participant = db.query(User).filter(User.id == participant_user_id).first()
+    if not participant:
+        raise HTTPException(status_code=404, detail="Nie znaleziono zawodnika")
+    return join_test_event(competition_id, JoinTestEventData(
+        entry_type=data.entry_type, disciplines=data.disciplines, test_acknowledged=True
+    ), participant)
+
+
 @app.post("/test-events/{competition_id}/join")
 def join_test_event(
     competition_id: int,

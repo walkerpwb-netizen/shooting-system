@@ -1,3 +1,4 @@
+import TestEventName from "@/components/TestEventName";
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/page-metadata";
 import type { Metadata } from "next";
@@ -16,6 +17,8 @@ export const metadata: Metadata = createPageMetadata({
 type TrainingStatusTab = "upcoming" | "live" | "finished" | "joined";
 
 type Training = {
+  is_test?: boolean;
+  expires_at?: string;
   id: number;
   name: string;
   event_type?: "competition" | "training";
@@ -82,7 +85,13 @@ async function getTrainings() {
     throw new Error("Nie udało się pobrać listy wydarzeń");
   }
 
-  return response.json();
+  const production = await response.json();
+  try {
+    const testResponse = await fetch(apiUrl("/public/test-events?event_type=training"), { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    return testResponse.ok ? [...production, ...await testResponse.json()] : production;
+  } catch {
+    return production;
+  }
 }
 
 function parseTrainingTime(dateValue: string) {
@@ -177,7 +186,7 @@ export default async function TrainingsPage({
               <p>Możesz też przejrzeć <Link className="font-semibold text-green-700 underline dark:text-green-400" href="/trainings?status=finished">zakończone szkolenia</Link> i ich szczegóły.</p>
               <ul className="list-inside list-disc">
                 {trainings.filter((event) => event.status === "completed").sort((a, b) => parseTrainingTime(b.date) - parseTrainingTime(a.date)).slice(0, 3).map((event) => (
-                  <li key={event.id}><Link className="underline" href={`/trainings/${event.id}`}>{event.name} — {event.date}</Link></li>
+                  <li key={`${event.is_test ? "test" : "real"}-${event.id}`}><Link className="underline" href={`/trainings/${event.id}${event.is_test ? "?test=1" : ""}`}>{event.is_test ? <TestEventName name={event.name} expiresAt={event.expires_at} /> : event.name} — {event.date}</Link></li>
                 ))}
               </ul>
               </>

@@ -49,7 +49,9 @@ export default function CompetitionParticipationFilterButton({
         }
 
         const data = await response.json();
-        setEntryTypes(data || {});
+        const testResponse = await fetch(apiUrl("/test-events/my-entries"), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+        const testData: Record<string, string> = testResponse?.ok ? await testResponse.json() : {};
+        setEntryTypes({ ...(data || {}), ...Object.fromEntries(Object.entries(testData).map(([id, entry]) => [`test:${id}`, entry])) });
       } catch (error) {
         console.error(error);
       }
@@ -61,7 +63,7 @@ export default function CompetitionParticipationFilterButton({
   const hasParticipantCompetition = useMemo(() => (
     competitions.some((competition) => (
       participantStatuses.has(competition.status)
-      && Boolean(entryTypes[String(competition.id)])
+      && Boolean(entryTypes[`${competition.is_test ? "test:" : ""}${competition.id}`])
     ))
   ), [competitions, entryTypes]);
 

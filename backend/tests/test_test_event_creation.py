@@ -274,6 +274,26 @@ class TestEventCreationTests(unittest.TestCase):
         self.assertEqual(main.get_my_test_event_entries(shooter), {})
         self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
 
+    def test_organizer_adds_real_shooter_only_to_test_event(self):
+        shooter = User(email="added@example.test", first_name="Jan", last_name="Kowalski", role="shooter",
+                       is_active=1, birth_date="1990-01-01", voivodeship="mazowieckie", no_club=1, no_license=1)
+        self.db.add(shooter)
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        main.publish_test_event(event_id, self.owner)
+        self.assertEqual(main.search_test_event_participants(event_id, "Jan Kow", self.owner, self.db)[0]["id"], shooter.id)
+        with self.assertRaises(HTTPException):
+            main.search_test_event_participants(event_id, "Jan", User(email="other@example.test", role="organizer"), self.db)
+        selection = main.JoinCompetitionData(disciplines=[main.JoinDisciplineData(discipline_id=discipline_id, ammo_type="own")])
+        with self.assertRaises(HTTPException):
+            main.add_real_test_event_participant(event_id, shooter.id, selection, User(email="other@example.test", role="organizer"), self.db)
+        self.assertEqual(main.add_real_test_event_participant(event_id, shooter.id, selection, self.owner, self.db)["fee"], "0")
+        self.assertEqual(main.get_my_test_event_entry(event_id, shooter)["discipline_ids"], [discipline_id])
+        self.assertEqual(self.db.query(main.CompetitionParticipant).count(), 0)
+
     def test_judge_can_score_a_dynamic_stage_without_changing_real_results(self):
         judge = User(email="judge@example.test", first_name="Anna", last_name="Nowak", role="judge", is_active=1)
         self.db.add(judge)

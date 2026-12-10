@@ -1,3 +1,4 @@
+import TestEventName from "@/components/TestEventName";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import JsonLd from "@/components/JsonLd";
 import { eventStructuredData } from "@/lib/structured-data";
@@ -19,6 +20,7 @@ type TrainingPageProps = {
   params: Promise<{
     id: string;
   }>;
+  searchParams: Promise<{ test?: string; join?: string }>;
 };
 
 type Discipline = {
@@ -49,6 +51,8 @@ type Participant = {
 };
 
 type Training = {
+  is_test?: boolean;
+  expires_at?: string;
   id: number;
   name: string;
   event_type?: "competition" | "training";
@@ -82,15 +86,19 @@ function truncateDescription(value: string) {
     : value;
 }
 
-function getTraining(id: string) {
-  return getPublicEvent<Training>("trainings", id);
+function getTraining(id: string, isTest = false) {
+  return getPublicEvent<Training>("trainings", id, isTest);
 }
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: TrainingPageProps): Promise<Metadata> {
   const { id } = await params;
-  const training = await getTraining(id);
+  const isTest = (await searchParams).test === "1";
+  const training = await getTraining(id, isTest);
+
+  if (isTest) return { title: "Wydarzenie testowe | System Strzelecki", robots: { index: false, follow: false } };
 
   if (!training) {
     return {
@@ -126,9 +134,12 @@ export async function generateMetadata({
 
 export default async function TrainingPage({
   params,
+  searchParams,
 }: TrainingPageProps) {
   const { id } = await params;
-  const training = await getTraining(id);
+  const { test, join } = await searchParams;
+  const isTest = test === "1";
+  const training = await getTraining(id, isTest);
 
   if (!training) {
     notFound();
@@ -143,8 +154,8 @@ export default async function TrainingPage({
 
   return (
     <main className="min-h-screen bg-white p-6 text-zinc-950 dark:bg-black dark:text-white sm:p-10">
-      <JsonLd data={eventStructuredData(training, "trainings")} />
-      <Breadcrumbs items={[{ label: "Strona główna", path: "/" }, { label: "Szkolenia", path: "/trainings" }, { label: training.name, path: `/trainings/${training.id}` }]} />
+      {!isTest && <JsonLd data={eventStructuredData(training, "trainings")} />}
+      <Breadcrumbs items={[{ label: "Strona główna", path: "/" }, { label: "Szkolenia", path: "/trainings" }, ...(!isTest ? [{ label: training.name, path: `/trainings/${training.id}` as const }] : [])]} />
       {["published", "started"].includes(training.status) && <RegistrationCountdown
         registrationDeadline={training.registration_deadline}
         participantsCount={training.participants.length}
@@ -154,11 +165,11 @@ export default async function TrainingPage({
 
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <h1 className="text-4xl font-bold">
-          {training.name}
+          {isTest ? <TestEventName name={training.name} expiresAt={training.expires_at} /> : training.name}
         </h1>
       </div>
 
-      <CompetitionParticipationProvider competitionId={training.id}>
+      <CompetitionParticipationProvider competitionId={training.id} isTest={isTest}>
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="space-y-6">
           <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-4">
@@ -186,7 +197,7 @@ export default async function TrainingPage({
             )}
 
             <p className="text-zinc-700 dark:text-gray-300">
-              Cena udziału: {training.entry_fee ? `${training.entry_fee} zł` : "nie podano"}
+              Cena udziału: {isTest ? "0 zł (wydarzenie testowe)" : training.entry_fee ? `${training.entry_fee} zł` : "nie podano"}
             </p>
 
             {training.participant_limit && (
@@ -307,7 +318,7 @@ export default async function TrainingPage({
                     </p>
                   ) : null}
 
-                  {!training.entry_fee && (
+                  {!isTest && !training.entry_fee && (
                     <p className="text-zinc-700 dark:text-gray-300">
                       Cena bloku: {discipline.entry_fee || "0"} zł
                     </p>
@@ -321,6 +332,8 @@ export default async function TrainingPage({
 
         <JoinCompetitionPanel
           competitionId={training.id}
+          isTest={isTest}
+          openFromList={join === "1"}
           eventType="training"
           detailsHrefBase="/trainings"
           competitionName={training.name}

@@ -69,6 +69,7 @@ type ProfileState = {
 };
 
 type JoinCompetitionPanelProps = {
+  isTest?: boolean;
   competitionId: number;
   openFromList?: boolean;
   eventType?: "competition" | "training";
@@ -89,6 +90,7 @@ type JoinCompetitionPanelProps = {
 };
 
 export default function JoinCompetitionPanel({
+  isTest = false,
   competitionId,
   openFromList = false,
   eventType = "competition",
@@ -153,7 +155,7 @@ export default function JoinCompetitionPanel({
     joinTitle: isTraining ? "Dołącz do szkolenia" : "Dołącz do zawodów",
     joinedMessage: isTraining ? "Jesteś zapisany na szkolenie." : "Jesteś zapisany na zawody.",
   };
-  const competitionPath = `${detailsHrefBase}/${competitionId}`;
+  const competitionPath = `${detailsHrefBase}/${competitionId}${isTest ? "?test=1" : ""}`;
   const currentEntryType = participation?.entry?.entry_type || "";
   const entryLoaded = participation?.status !== "loading";
   const currentUserProfile = profileState.authSnapshot === authSnapshot
@@ -533,12 +535,13 @@ export default function JoinCompetitionPanel({
       return;
     }
 
+    if (isTest && !window.confirm("Dołączasz do wydarzenia testowego. Nie masz obowiązku fizycznego uczestnictwa ani wnoszenia opłaty. Czy chcesz kontynuować?")) return;
     try {
       setLoading(true);
       closeNotice();
 
       const response = await fetch(
-        apiUrl(`/competitions/${competitionId}/join`),
+        apiUrl(`${isTest ? "/test-events" : "/competitions"}/${competitionId}/join`),
         {
           method: "POST",
           headers: {
@@ -547,6 +550,7 @@ export default function JoinCompetitionPanel({
           },
           body: JSON.stringify({
             entry_type: "shooter",
+            test_acknowledged: isTest,
             disciplines: selectedDisciplines,
           }),
         }
@@ -559,7 +563,10 @@ export default function JoinCompetitionPanel({
         return;
       }
 
-      setParticipants(data.participants);
+      if (isTest) {
+        const refreshed = await fetch(apiUrl(`/public/test-events/${competitionId}`), { cache: "no-store" });
+        if (refreshed.ok) setParticipants((await refreshed.json()).participants);
+      } else setParticipants(data.participants);
       setShowForm(false);
       participation?.setEntry({
         entry_type: "shooter",
@@ -600,7 +607,7 @@ export default function JoinCompetitionPanel({
       closeNotice();
 
       const response = await fetch(
-        apiUrl(`/competitions/${competitionId}/leave`),
+        apiUrl(`${isTest ? "/test-events" : "/competitions"}/${competitionId}/leave`),
         {
           method: "DELETE",
           headers: {
@@ -616,7 +623,10 @@ export default function JoinCompetitionPanel({
         return;
       }
 
-      setParticipants(data.participants);
+      if (isTest) {
+        const refreshed = await fetch(apiUrl(`/public/test-events/${competitionId}`), { cache: "no-store" });
+        if (refreshed.ok) setParticipants((await refreshed.json()).participants);
+      } else setParticipants(data.participants);
       setSelectedDisciplines([]);
       participation?.setEntry({ entry_type: "", discipline_ids: [] });
       setShowForm(false);
@@ -650,14 +660,14 @@ export default function JoinCompetitionPanel({
     if (!openFromList || handledListRequest.current || !sessionChecked || authStatePending) return;
     handledListRequest.current = true;
     if (!hasStoredSession) {
-      const returnPath = `${competitionPath}?join=1`;
+      const returnPath = `${competitionPath}${isTest ? "&" : "?"}join=1`;
       storeAuthRedirectPath(returnPath);
       router.push(buildAuthPath("/login", returnPath));
       return;
     }
     window.history.replaceState(null, "", competitionPath);
     document.getElementById("competition-registration")?.scrollIntoView();
-  }, [openFromList, sessionChecked, authStatePending, hasStoredSession, competitionPath, router]);
+  }, [openFromList, sessionChecked, authStatePending, hasStoredSession, competitionPath, isTest, router]);
 
   return (
     <aside id="competition-registration" className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-5">
@@ -716,6 +726,7 @@ export default function JoinCompetitionPanel({
           <h3 className="font-bold">
             {eventLabels.joinTitle}
           </h3>
+          {isTest && <p className="font-bold">To wydarzenie testowe. Udział fizyczny ani opłata nie są wymagane.</p>}
 
           {!noDisciplineTraining && (
           <div className="space-y-4">
@@ -829,8 +840,8 @@ export default function JoinCompetitionPanel({
                       )}
 
                       <p className="text-sm text-zinc-600 dark:text-gray-400">
-                        Opłata za udział: {competitionEntryFee || discipline.entry_fee || "0"} zł
-                        {getAmmoType(discipline.id) === "club" && (() => {
+                        Opłata za udział: {isTest ? "0" : competitionEntryFee || discipline.entry_fee || "0"} zł
+                        {!isTest && getAmmoType(discipline.id) === "club" && (() => {
                           const clayTargetsCount = getClayTargetsCount(discipline);
                           const ammoAndClayFee = parsePrice(discipline.ammo_price) * discipline.shots_count
                             + parsePrice(discipline.clay_price || "") * clayTargetsCount;
@@ -843,13 +854,13 @@ export default function JoinCompetitionPanel({
                         })()}
                       </p>
 
-                      {configuredClubDiscountClubName && clubDiscountScope === "discipline" && (
+                      {!isTest && configuredClubDiscountClubName && clubDiscountScope === "discipline" && (
                         <p className="text-sm font-semibold text-green-700 dark:text-green-300">
                           Rabat klubowy {configuredClubDiscountClubName}: -{parsePrice(clubDiscountAmount).toFixed(2)} zł za tę konkurencję.
                         </p>
                       )}
 
-                      {!configuredClubDiscountClubName && poroninClubDiscountApplies() && (
+                      {!isTest && !configuredClubDiscountClubName && poroninClubDiscountApplies() && (
                         <p className="text-sm font-semibold text-green-700 dark:text-green-300">
                           Rabat klubowy KŻR Warka: -{SPECIAL_PORONIN_DISCIPLINE_DISCOUNT} zł za tę konkurencję.
                         </p>
@@ -868,10 +879,10 @@ export default function JoinCompetitionPanel({
             </p>
 
             <p className="text-5xl font-black text-red-800 dark:text-red-500">
-              {totalFee.toFixed(2)} zł
+              {isTest ? "0.00" : totalFee.toFixed(2)} zł
             </p>
 
-            {clubDiscount > 0 && (
+            {!isTest && clubDiscount > 0 && (
               <p className="mt-2 font-semibold text-green-700 dark:text-green-300">
                 Uwzględniono rabat klubowy: -{clubDiscount.toFixed(2)} zł.
               </p>
@@ -986,12 +997,12 @@ export default function JoinCompetitionPanel({
               key={participant.id}
               className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700"
             >
-              <Link
+              {isTest ? <span className="font-bold">{index + 1}. {participant.display_name}</span> : <Link
                 href={`/profile/${participant.id}`}
                 className="font-bold transition hover:text-green-700 dark:hover:text-green-300"
               >
                 {index + 1}. {participant.display_name}
-              </Link>
+              </Link>}
             </div>
           ))}
         </div>

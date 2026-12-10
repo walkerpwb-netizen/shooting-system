@@ -28,9 +28,11 @@ const ParticipationContext = createContext<Participation | null>(null);
 
 export function CompetitionParticipationProvider({
   competitionId,
+  isTest = false,
   children,
 }: {
   competitionId: number;
+  isTest?: boolean;
   children: ReactNode;
 }) {
   const authSnapshot = useSyncExternalStore(subscribeToAuthChange, getAuthSnapshot, () => "");
@@ -40,6 +42,7 @@ export function CompetitionParticipationProvider({
   const [state, setState] = useState<{
     authSnapshot: string;
     competitionId: number;
+    isTest: boolean;
     entry: Entry | null;
   } | null>(null);
 
@@ -51,7 +54,7 @@ export function CompetitionParticipationProvider({
       const currentRequestId = ++requestId.current;
       let entry: Entry | null = null;
       try {
-        const response = await authFetch(apiUrl(`/competitions/${competitionId}/my-entry`), {
+        const response = await authFetch(apiUrl(`${isTest ? "/test-events" : "/competitions"}/${competitionId}/my-entry`), {
           cache: "no-store",
         });
         if (response.ok) entry = await response.json();
@@ -59,7 +62,7 @@ export function CompetitionParticipationProvider({
         console.error(error);
       }
       if (active && currentRequestId === requestId.current) {
-        setState({ authSnapshot, competitionId, entry });
+        setState({ authSnapshot, competitionId, isTest, entry });
       }
     }
 
@@ -69,10 +72,10 @@ export function CompetitionParticipationProvider({
       active = false;
       window.removeEventListener("focus", loadEntry);
     };
-  }, [authSnapshot, competitionId, signedIn]);
+  }, [authSnapshot, competitionId, isTest, signedIn]);
 
   const currentState = signedIn && state?.authSnapshot === authSnapshot
-    && state.competitionId === competitionId ? state : null;
+    && state.competitionId === competitionId && state.isTest === isTest ? state : null;
   const status = !signedIn ? "guest" : !currentState ? "loading"
     : currentState.entry ? "ready" : "error";
 
@@ -82,7 +85,7 @@ export function CompetitionParticipationProvider({
       status,
       setEntry: (entry) => {
         requestId.current += 1;
-        setState({ authSnapshot, competitionId, entry });
+        setState({ authSnapshot, competitionId, isTest, entry });
       },
     }}>
       {children}

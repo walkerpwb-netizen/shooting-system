@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import TestEventName from "@/components/TestEventName";
 import AthleteProfileLink from "@/components/AthleteProfileLink";
 import QrCodeScanner from "@/components/QrCodeScanner";
 import { apiUrl } from "@/lib/api";
@@ -17,6 +18,7 @@ import {
 } from "@/lib/disciplines";
 
 type JudgeCompetition = {
+  expires_at?: string;
   id: number;
   name: string;
   date: string;
@@ -1557,6 +1559,7 @@ export default function JudgeDisciplinePage() {
   const competitionId = Number(params.competitionId);
   const disciplineId = Number(params.disciplineId);
   const organizerTestMode = searchParams.get("test") === organizerJudgingTestQueryValue;
+  const isolatedTestMode = searchParams.get("test") === "1";
 
   const [competitions, setCompetitions] = useState<JudgeCompetition[]>([]);
   const [shooters, setShooters] = useState<Shooter[]>([]);
@@ -1663,7 +1666,7 @@ export default function JudgeDisciplinePage() {
         }
 
         const competitionsResponse = await authFetch(
-          apiUrl("/judge/competitions"),
+          apiUrl(isolatedTestMode ? "/judge/test-events" : "/judge/competitions"),
           {
             headers: {
               Authorization: `Bearer ${token}`,
@@ -1681,7 +1684,7 @@ export default function JudgeDisciplinePage() {
         setLoading(false);
 
         const shootersResponse = await authFetch(
-          apiUrl(`/judge/competitions/${competitionId}/disciplines/${disciplineId}/shooters`),
+          apiUrl(`/judge/${isolatedTestMode ? "test-events" : "competitions"}/${competitionId}/disciplines/${disciplineId}/shooters`),
           {
             headers: {
               Authorization: `Bearer ${token}`,
@@ -1715,7 +1718,7 @@ export default function JudgeDisciplinePage() {
     }
 
     loadData();
-  }, [competitionId, disciplineId, organizerTestMode, router]);
+  }, [competitionId, disciplineId, isolatedTestMode, organizerTestMode, router]);
 
   const competition = useMemo(
     () => competitions.find((item) => item.id === competitionId),
@@ -1889,7 +1892,7 @@ export default function JudgeDisciplinePage() {
   const resultsEnabled = organizerTestMode || competition?.status === "started";
   const backHref = organizerTestMode
     ? `/organizer/${competitionId}`
-    : `/judge/${competitionId}`;
+    : `/judge/${competitionId}${isolatedTestMode ? "?test=1" : ""}`;
 
   function toggleSort(field: SortField) {
     if (sortField === field) {
@@ -2038,7 +2041,7 @@ export default function JudgeDisciplinePage() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/judge/competitions/${competitionId}/disciplines/${disciplineId}/results`),
+        apiUrl(`/judge/${isolatedTestMode ? "test-events" : "competitions"}/${competitionId}/disciplines/${disciplineId}/results`),
         {
           method: "PUT",
           headers: {
@@ -2171,7 +2174,7 @@ export default function JudgeDisciplinePage() {
       setPracticalShotgunSavingId(shooter.participant_id);
 
       const response = await authFetch(
-        apiUrl(`/judge/competitions/${competitionId}/disciplines/${disciplineId}/results`),
+        apiUrl(`/judge/${isolatedTestMode ? "test-events" : "competitions"}/${competitionId}/disciplines/${disciplineId}/results`),
         {
           method: "PUT",
           headers: {
@@ -2339,7 +2342,7 @@ export default function JudgeDisciplinePage() {
       setStageScoreSavingId(shooter.participant_id);
 
       const response = await authFetch(
-        apiUrl(`/judge/competitions/${competitionId}/disciplines/${disciplineId}/stages/${stage.id}/scores`),
+        apiUrl(`/judge/${isolatedTestMode ? "test-events" : "competitions"}/${competitionId}/disciplines/${disciplineId}/stages/${stage.id}/scores`),
         {
           method: "PUT",
           headers: {
@@ -2419,7 +2422,7 @@ export default function JudgeDisciplinePage() {
     const resultData = JSON.stringify(scores);
 
     const response = await authFetch(
-      apiUrl(`/judge/competitions/${competitionId}/disciplines/${disciplineId}/results`),
+      apiUrl(`/judge/${isolatedTestMode ? "test-events" : "competitions"}/${competitionId}/disciplines/${disciplineId}/results`),
       {
         method: "PUT",
         headers: {
@@ -2618,7 +2621,7 @@ export default function JudgeDisciplinePage() {
     const points = trapScoreTotal(scores);
     const resultData = buildSkeetResultData(scores, skeetRoundCount);
     const response = await authFetch(
-      apiUrl(`/judge/competitions/${competitionId}/disciplines/${disciplineId}/results`),
+      apiUrl(`/judge/${isolatedTestMode ? "test-events" : "competitions"}/${competitionId}/disciplines/${disciplineId}/results`),
       {
         method: "PUT",
         headers: {
@@ -3199,7 +3202,7 @@ export default function JudgeDisciplinePage() {
 
           {competition && (
             <p className="break-words text-gray-400">
-              {competition.name} • {competition.date} • {competition.location}
+              {isolatedTestMode ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name} • {competition.date} • {competition.location}
             </p>
           )}
 
@@ -3772,12 +3775,12 @@ export default function JudgeDisciplinePage() {
                     >
                       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <div>
-                          <AthleteProfileLink
+                          {isolatedTestMode ? <span className="font-bold text-white">{getShooterName(shooter)}</span> : <AthleteProfileLink
                             href={`/profile/${shooter.participant_id}`}
                             name={getShooterName(shooter)}
                             photoUrl={shooter.profile_photo_url}
                             className="text-2xl font-black text-white transition hover:text-green-300"
-                          />
+                          />}
                           <p className="mt-1 text-sm text-gray-400">
                             {shooter.club || "brak klubu"} • licencja: {shooter.license_number || "brak"}
                           </p>
@@ -4153,12 +4156,12 @@ export default function JudgeDisciplinePage() {
                     >
                       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                         <div className="min-w-0">
-                          <AthleteProfileLink
+                          {isolatedTestMode ? <span className="font-bold text-white">{getShooterName(shooter)}</span> : <AthleteProfileLink
                             href={`/profile/${shooter.participant_id}`}
                             name={getShooterName(shooter)}
                             photoUrl={shooter.profile_photo_url}
                             className="text-xl font-bold text-white transition hover:text-green-300"
-                          />
+                          />}
 
                           <div className="mt-3 grid gap-2 text-sm text-gray-300 sm:grid-cols-3">
                             <p className="min-w-0">
