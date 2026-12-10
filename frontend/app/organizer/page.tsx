@@ -615,6 +615,22 @@ function positiveIntegerParam(value: string | null) {
     : null;
 }
 
+const ORGANIZER_TEST_MODE_KEY = "shooting-system:organizer-test-mode";
+const ORGANIZER_TEST_MODE_CHANGE = "shooting-system:organizer-test-mode-change";
+
+function subscribeOrganizerTestMode(onChange: () => void) {
+  window.addEventListener(ORGANIZER_TEST_MODE_CHANGE, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(ORGANIZER_TEST_MODE_CHANGE, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+function getOrganizerTestModeSnapshot() {
+  return localStorage.getItem(ORGANIZER_TEST_MODE_KEY) === "1" ? "1" : "0";
+}
+
 function OrganizerContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -626,9 +642,12 @@ function OrganizerContent() {
     ? `?admin_club_id=${encodeURIComponent(adminClubId)}`
     : "";
 
-  const [testMode, setTestMode] = useState(searchParams.get("test") === "1");
+  const modeSnapshot = useSyncExternalStore(subscribeOrganizerTestMode, getOrganizerTestModeSnapshot, () => null);
+  const modeReady = modeSnapshot !== null;
+  const testMode = modeSnapshot === "1";
   const [testClock, setTestClock] = useState(() => Date.now());
   const modeRef = useRef(testMode);
+  useEffect(() => { modeRef.current = testMode; }, [testMode]);
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [activeTab, setActiveTab] = useState<OrganizerTab>("current");
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -952,6 +971,7 @@ function OrganizerContent() {
   }
 
   useEffect(() => {
+    if (!modeReady) return;
     if (!isOrganizer()) {
       router.push("/");
       return;
@@ -984,7 +1004,7 @@ function OrganizerContent() {
     return () => {
       ignore = true;
     };
-  }, [organizerApiUrl, router, testMode]);
+  }, [modeReady, organizerApiUrl, router, testMode]);
 
   const fetchOrganizerCompetitionDetails = useCallback(async (competitionId: number) => {
     const response = await authFetch(apiUrl(testMode ? `/test-events/${competitionId}` : `/organizer/competitions/${competitionId}`));
@@ -1500,7 +1520,7 @@ function OrganizerContent() {
   }
 
   useEffect(() => {
-    if (testMode || !adminEditCompetitionId || !isAdminUser || editingCompetitionId === adminEditCompetitionId) {
+    if (!modeReady || testMode || !adminEditCompetitionId || !isAdminUser || editingCompetitionId === adminEditCompetitionId) {
       return;
     }
 
@@ -1530,7 +1550,7 @@ function OrganizerContent() {
     return () => {
       ignore = true;
     };
-  }, [adminEditCompetitionId, editingCompetitionId, fetchOrganizerCompetitionDetails, isAdminUser, testMode]);
+  }, [adminEditCompetitionId, editingCompetitionId, fetchOrganizerCompetitionDetails, isAdminUser, modeReady, testMode]);
 
   function handleToggleForm(nextEventType: EventType = "competition") {
     if (showCreateForm) {
@@ -2117,6 +2137,8 @@ function OrganizerContent() {
     }
   }
 
+  if (!modeReady) return null;
+
   return (
     <main className={`min-h-screen px-4 py-8 md:p-10 ${testMode ? "organizer-test-mode" : ""}`}>
 
@@ -2144,7 +2166,7 @@ function OrganizerContent() {
                 aria-label="Tryb testowy"
                 aria-checked={testMode}
                 disabled={loading}
-                onClick={() => { modeRef.current = !testMode; setShowCreateForm(false); resetForm(); setCompetitions([]); setMessage(""); setTestClock(Date.now()); setTestMode(!testMode); }}
+                onClick={() => { modeRef.current = !testMode; setShowCreateForm(false); resetForm(); setCompetitions([]); setMessage(""); setTestClock(Date.now()); localStorage.setItem(ORGANIZER_TEST_MODE_KEY, testMode ? "0" : "1"); window.dispatchEvent(new Event(ORGANIZER_TEST_MODE_CHANGE)); }}
                 className="ui-button flex items-center justify-center gap-3 rounded-2xl border border-zinc-500 bg-zinc-900 px-5 py-3 text-white transition hover:border-fuchsia-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fuchsia-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span className="flex flex-col items-start text-left leading-tight">
