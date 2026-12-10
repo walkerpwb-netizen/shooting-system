@@ -889,7 +889,9 @@ export default function JoinCompetitionPanel({
             )}
 
             <p className="mt-3 text-red-700 dark:text-red-300">
-              Opłatę uiszczasz w dniu {eventLabels.eventGenitive} organizatorowi.
+              {isTest
+                ? "Kwota służy do testowania rozliczeń. Nie musisz dokonywać opłaty."
+                : `Opłatę uiszczasz w dniu ${eventLabels.eventGenitive} organizatorowi.`}
             </p>
           </div>
 
