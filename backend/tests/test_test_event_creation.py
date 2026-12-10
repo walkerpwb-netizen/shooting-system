@@ -285,7 +285,7 @@ class TestEventCreationTests(unittest.TestCase):
                 main.get_live_test_category(event_id, f"discipline-{discipline_id}", self.owner, self.db)
             self.assertEqual(expired.exception.status_code, 404)
 
-    def test_completed_test_event_exports_are_isolated_and_marked(self):
+    def test_completed_test_event_exports_are_isolated_and_match_normal_layout(self):
         event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
         discipline = main.DisciplineData(name="Pistolet", description="", discipline_type="pistol-air-10m",
                                          scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
@@ -313,10 +313,18 @@ class TestEventCreationTests(unittest.TestCase):
         self.assertIn(b"95", pdf.body)
         excel = main.download_test_event_results_excel(event_id, self.owner, self.db)
         sheet = load_workbook(BytesIO(excel.body)).active
-        self.assertTrue(sheet.title.startswith("TEST"))
+        self.assertEqual(sheet.title, "Pistolet")
         self.assertEqual(sheet["F2"].value, 95)
         officials = main.PzssCommuniqueOfficials(technical_delegate="Jan Nowak", rts_chair="Anna Kowalska")
-        report = main.generate_test_event_pzss_pdf(event_id, officials, self.owner, self.db)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["pzss_communiques"].insert().values(competition_id=event_id, pdf=b"%PDF-old-format"))
+        with self.assertRaises(HTTPException) as obsolete:
+            main.get_test_event_pzss_pdf(event_id, self.owner)
+        self.assertEqual(obsolete.exception.status_code, 409)
+        with patch.object(main, "build_test_results_template_pdf", wraps=main.build_test_results_template_pdf) as build:
+            report = main.generate_test_event_pzss_pdf(event_id, officials, self.owner, self.db)
+            self.assertFalse(build.call_args.kwargs["test_mode"])
+            self.assertTrue(build.call_args.kwargs["pzss_license_only"])
         self.assertTrue(report.body.startswith(b"%PDF"))
         self.assertEqual(main.get_test_event_pzss_pdf(event_id, self.owner).body, report.body)
         self.assertEqual(self.db.query(main.PzssCommunique).count(), 0)

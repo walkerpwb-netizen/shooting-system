@@ -1185,6 +1185,9 @@ function OrganizerContent() {
 
       if (!response.ok) {
         const data = await response.json().catch(() => null);
+        if (competition.is_test && !officials && response.status === 409) {
+          setPzssDialogCompetition(competition);
+        }
         setMessage(data?.detail || "Nie udało się wygenerować komunikatów dla PZSS ❌");
         return;
       }

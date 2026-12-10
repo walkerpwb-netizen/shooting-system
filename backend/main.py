@@ -2488,11 +2488,7 @@ def build_test_results_template_pdf(
     draw = draw_header(certificate, "Lista certyfikacyjna wyników")
     draw_center(draw, 315, "LIST CERTYFIKACYJNY WYNIKÓW", font(40, True))
     body_y = 430
-    if pzss_license_only and test_mode:
-        draw_wrapped(draw, margin, body_y,
-                     "DOKUMENT TESTOWY. Wyniki pochodzą z zawodów testowych i służą wyłącznie do ćwiczeń.",
-                     font(25), table_width, 14)
-    elif pzss_license_only:
+    if pzss_license_only:
         certificate_text = (
             f"Niniejszym zaświadcza się, że zawody {safe(competition.name)}, "
             f"przeprowadzone w miejscu {safe(competition.location)} w dniu "
@@ -2650,7 +2646,7 @@ def build_test_results_template_pdf(
         draw = ImageDraw.Draw(page)
         draw.line((margin, 1685, page_width - margin, 1685), fill="#E5E7EB", width=2)
         footer_note = (
-            "TEST - Komunikaty dla PZSS" if test_mode and pzss_license_only else "Komunikaty dla PZSS"
+            "Komunikaty dla PZSS"
             if pzss_license_only
             else "Testowy generator PDF - nie zastępuje obecnego generatora"
         )
@@ -13838,7 +13834,7 @@ def download_test_event_results_pdf(competition_id: int, user: User = Depends(ge
     with Session(isolated_test_engine()) as test_db, test_db.begin():
         competition = completed_owned_test_competition(test_db, competition_id, user)
         pdf = build_competition_results_pdf(competition, test_db, user_db=db)
-        filename = f"test-komunikat-wynikow-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
+        filename = f"komunikat-wynikow-{competition.id}-{pdf_filename_slug(competition.name)}.pdf"
         return Response(content=pdf, media_type="application/pdf", headers={
             "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
@@ -13847,20 +13843,26 @@ def download_test_event_results_pdf(competition_id: int, user: User = Depends(ge
 def download_test_event_results_excel(competition_id: int, user: User = Depends(get_current_organizer), db=Depends(get_db)):
     with Session(isolated_test_engine()) as test_db, test_db.begin():
         competition = completed_owned_test_competition(test_db, competition_id, user)
-        categories = ((f"TEST - {category['name']}", result_category_payload(
+        categories = ((category["name"], result_category_payload(
             competition, category["id"], test_db, include_license=True, user_db=db))
             for category in competition_pdf_result_categories(competition, test_db) if category["type"] == "discipline")
-        filename = f"test-wyniki-{competition.id}-{pdf_filename_slug(competition.name)}.xlsx"
+        filename = f"wyniki-{competition.id}-{pdf_filename_slug(competition.name)}.xlsx"
         return Response(content=build_results_workbook(categories),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+TEST_PZSS_CURRENT_FORMAT_MARKER = b"\n% shooting-system-current-test-results-format\n"
 
 
 @app.get("/test-events/{competition_id}/pzss-communiques.pdf")
 def get_test_event_pzss_pdf(competition_id: int, user: User = Depends(get_current_organizer)):
     with Session(isolated_test_engine()) as test_db, test_db.begin():
         competition = completed_owned_test_competition(test_db, competition_id, user)
-        return pzss_pdf_response(competition, saved_pzss_pdf(competition.id, test_db))
+        pdf = saved_pzss_pdf(competition.id, test_db)
+        if not pdf.endswith(TEST_PZSS_CURRENT_FORMAT_MARKER):
+            raise HTTPException(status_code=409, detail="Komunikat powstał w poprzednim formacie. Wygeneruj go ponownie.")
+        return pzss_pdf_response(competition, pdf)
 
 
 @app.post("/test-events/{competition_id}/pzss-communiques.pdf")
@@ -13869,12 +13871,15 @@ def generate_test_event_pzss_pdf(competition_id: int, officials: PzssCommuniqueO
     with Session(isolated_test_engine()) as test_db, test_db.begin():
         competition = completed_owned_test_competition(test_db, competition_id, user)
         saved = test_db.get(PzssCommunique, competition.id)
-        if saved:
+        if saved and saved.pdf.endswith(TEST_PZSS_CURRENT_FORMAT_MARKER):
             return pzss_pdf_response(competition, saved.pdf)
         technical_delegate, rts_chair = officials.cleaned_names()
-        pdf = build_test_results_template_pdf(competition, test_db, pzss_license_only=True, test_mode=True,
-                                              technical_delegate=technical_delegate, rts_chair=rts_chair, user_db=db)
-        test_db.add(PzssCommunique(competition_id=competition.id, pdf=pdf))
+        pdf = build_test_results_template_pdf(competition, test_db, pzss_license_only=True, test_mode=False,
+                                              technical_delegate=technical_delegate, rts_chair=rts_chair, user_db=db) + TEST_PZSS_CURRENT_FORMAT_MARKER
+        if saved:
+            saved.pdf = pdf
+        else:
+            test_db.add(PzssCommunique(competition_id=competition.id, pdf=pdf))
         return pzss_pdf_response(competition, pdf)
 
 
