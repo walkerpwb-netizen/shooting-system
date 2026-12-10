@@ -19,6 +19,7 @@ type ResultCategoryListProps = {
   categories: ResultCategoryListItem[];
   emptyMessage?: string;
   hrefPrefix: string;
+  isTest?: boolean;
 };
 
 function nextSortDirection(currentDirection: SortDirection) {
@@ -53,6 +54,7 @@ export default function ResultCategoryList({
   categories,
   emptyMessage = "Brak pozycji do wyświetlenia.",
   hrefPrefix,
+  isTest = false,
 }: ResultCategoryListProps) {
   const [nameFilter, setNameFilter] = useState("");
   const [nameSortDirection, setNameSortDirection] = useState<SortDirection>("asc");
@@ -153,7 +155,7 @@ export default function ResultCategoryList({
 
           <div className="flex flex-wrap gap-2 lg:justify-end">
             <Link
-              href={`${hrefPrefix}/${category.id}`}
+              href={`${hrefPrefix}/${category.id}${isTest ? "?test=1" : ""}`}
               className="ui-button bg-green-800 hover:bg-green-700 transition text-white px-4 py-2 rounded-xl font-semibold"
             >
               Wyniki

@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import TestEventName from "@/components/TestEventName";
 
 export type ResultCompetitionListItem = {
   id: number;
@@ -16,6 +17,8 @@ export type ResultCompetitionListItem = {
   status: string;
   completed_at: string;
   premium_locked?: boolean;
+  is_test?: boolean;
+  expires_at?: string;
 };
 
 type DateSortDirection = "asc" | "desc";
@@ -163,7 +166,7 @@ export default function ResultCompetitionList({
 
         return (
           <div
-            key={competition.id}
+            key={`${competition.is_test ? "test" : "real"}-${competition.id}`}
             className="relative isolate grid gap-4 overflow-hidden border-b border-zinc-200 px-4 py-4 text-sm last:border-b-0 dark:border-zinc-800 lg:grid-cols-[1.5fr_0.7fr_1fr_1.1fr] lg:items-center"
           >
             {competition.organizer_logo && (
@@ -199,7 +202,7 @@ export default function ResultCompetitionList({
               </div>
 
               <p className="truncate text-base font-bold text-zinc-950 dark:text-white">
-                {competition.name}
+                {competition.is_test ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
               </p>
 
               <p className="mt-1 truncate text-xs text-zinc-500 dark:text-gray-500">
@@ -227,7 +230,7 @@ export default function ResultCompetitionList({
                 </button>
               ) : (
                 <Link
-                  href={`${hrefPrefix}/${competition.id}`}
+                  href={`${hrefPrefix}/${competition.id}${competition.is_test ? "?test=1" : ""}`}
                   className="ui-button bg-green-800 px-4 py-2 font-semibold text-white transition hover:bg-green-700"
                 >
                   Wyniki

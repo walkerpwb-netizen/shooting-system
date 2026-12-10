@@ -263,6 +263,25 @@ class TestEventCreationTests(unittest.TestCase):
         with self.isolated.connect() as c:
             self.assertEqual(c.execute(select(self.metadata.tables["discipline_results"].c.points)).scalar_one(), "95")
         self.assertEqual(self.db.query(main.DisciplineResult).count(), 0)
+        with self.assertRaises(HTTPException) as premium_required:
+            main.get_live_test_competitions(self.owner)
+        self.assertEqual(premium_required.exception.status_code, 403)
+        with patch.object(main, "require_active_premium"):
+            events = main.get_live_test_competitions(self.owner)
+            self.assertEqual([(event["id"], event["is_test"]) for event in events], [(event_id, True)])
+            detail = main.get_live_test_competition(event_id, self.owner)
+            self.assertEqual(detail["categories"][0]["id"], f"discipline-{discipline_id}")
+            results = main.get_live_test_category(event_id, f"discipline-{discipline_id}", self.owner, self.db)
+            self.assertTrue(results["competition"]["is_test"])
+            self.assertEqual(results["shooters"][0]["points"], "95")
+            self.assertEqual(results["shooters"][0]["participant_id"], virtual["participant_id"])
+            with self.isolated.begin() as c:
+                c.execute(self.metadata.tables["test_event_lifetimes"].update().values(
+                    expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+            self.assertEqual(main.get_live_test_competitions(self.owner), [])
+            with self.assertRaises(HTTPException) as expired:
+                main.get_live_test_category(event_id, f"discipline-{discipline_id}", self.owner, self.db)
+            self.assertEqual(expired.exception.status_code, 404)
 
     def test_real_shooter_must_acknowledge_free_test_event_and_never_writes_to_real_event(self):
         shooter = User(email="shooter@example.test", first_name="Jan", last_name="Kowalski", role="shooter",

@@ -19,6 +19,8 @@ type LiveCompetition = {
   shooters_count: number;
   status: string;
   completed_at: string;
+  is_test?: boolean;
+  expires_at?: string;
 };
 
 export default function LiveResultsPage() {
@@ -46,13 +48,11 @@ export default function LiveResultsPage() {
 
     async function loadCompetitions() {
       try {
-        const response = await fetch(
-          apiUrl("/live-results/competitions"),
-          {
-            headers: authHeaderFromToken(token),
-            cache: "no-store",
-          }
-        );
+        const options: RequestInit = { headers: authHeaderFromToken(token), cache: "no-store" };
+        const [response, testResponse] = await Promise.all([
+          fetch(apiUrl("/live-results/competitions"), options),
+          fetch(apiUrl("/live-results/test-competitions"), options).catch(() => null),
+        ]);
         const data = await response.json();
 
         if (!response.ok) {
@@ -61,8 +61,8 @@ export default function LiveResultsPage() {
         }
 
         if (active) {
-          setCompetitions(data);
-          setMessage("");
+          setCompetitions([...data, ...(testResponse?.ok ? await testResponse.json() : [])]);
+          setMessage(testResponse?.ok ? "" : "Nie udało się pobrać zawodów testowych.");
         }
       } catch (error) {
         console.error(error);

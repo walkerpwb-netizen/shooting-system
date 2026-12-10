@@ -8777,7 +8777,7 @@ def result_competition_details(competition: Competition, db):
     }
 
 
-def result_category_payload(competition: Competition, category_id: str, db, include_license: bool = False):
+def result_category_payload(competition: Competition, category_id: str, db, include_license: bool = False, user_db=None):
     disciplines = (
         db.query(Discipline)
         .filter(Discipline.competition_id == competition.id)
@@ -8926,6 +8926,7 @@ def result_category_payload(competition: Competition, category_id: str, db, incl
             participant,
             db,
             include_private=include_license,
+            user_db=user_db,
         )
         points_value = points_by_participant.get(participant.id, Decimal("0"))
 
@@ -10304,6 +10305,61 @@ def get_live_result_competitions(
         for competition in sort_competitions_by_date(competitions, descending=True)
         if is_live_results_competition(competition)
     ]
+
+
+def live_test_competition_or_404(competition_id, test_db):
+    from test_event_store import event_metadata
+
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    row = test_db.query(Competition, lifetime.c.expires_at).join(
+        lifetime, lifetime.c.competition_id == Competition.id
+    ).filter(
+        Competition.id == competition_id,
+        Competition.event_type == COMPETITION_EVENT_TYPE,
+        lifetime.c.expires_at > datetime.now(timezone.utc),
+    ).first()
+    if not row or not is_live_results_competition(row[0]):
+        raise HTTPException(status_code=404, detail="Zawody testowe nie są aktualnie dostępne w wynikach na żywo")
+    return row
+
+
+@app.get("/live-results/test-competitions")
+def get_live_test_competitions(user: User = Depends(get_current_user)):
+    from test_event_store import event_metadata
+
+    require_active_premium(user)
+    lifetime = event_metadata().tables["test_event_lifetimes"]
+    with Session(isolated_test_engine()) as test_db:
+        rows = test_db.query(Competition, lifetime.c.expires_at).join(
+            lifetime, lifetime.c.competition_id == Competition.id
+        ).filter(
+            Competition.event_type == COMPETITION_EVENT_TYPE,
+            Competition.status.in_(["started", "completed"]),
+            lifetime.c.expires_at > datetime.now(timezone.utc),
+        ).all()
+        return [dict(competition_result_summary(event, test_db), is_test=True,
+                     expires_at=test_event_expiry_iso(expiry))
+                for event, expiry in rows if is_live_results_competition(event)]
+
+
+@app.get("/live-results/test-competitions/{competition_id}")
+def get_live_test_competition(competition_id: int, user: User = Depends(get_current_user)):
+    require_active_premium(user)
+    with Session(isolated_test_engine()) as test_db:
+        event, expiry = live_test_competition_or_404(competition_id, test_db)
+        return dict(result_competition_details(event, test_db), is_test=True,
+                    expires_at=test_event_expiry_iso(expiry))
+
+
+@app.get("/live-results/test-competitions/{competition_id}/categories/{category_id}")
+def get_live_test_category(competition_id: int, category_id: str,
+                           user: User = Depends(get_current_user), db=Depends(get_db)):
+    require_active_premium(user)
+    with Session(isolated_test_engine()) as test_db:
+        event, expiry = live_test_competition_or_404(competition_id, test_db)
+        payload = result_category_payload(event, category_id, test_db, user_db=db)
+        payload["competition"].update(is_test=True, expires_at=test_event_expiry_iso(expiry))
+        return payload
 
 
 @app.get("/live-results/competitions/{competition_id}")

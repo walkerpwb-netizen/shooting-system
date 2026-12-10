@@ -2,14 +2,15 @@
 
 import PremiumAccessMessage from "@/components/PremiumAccessMessage";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
 import ResultsLeaderboardTable from "@/app/components/ResultsLeaderboardTable";
 import { CompetitionParticipationProvider, DisciplineParticipationCard } from "@/app/components/CompetitionParticipation";
 import { apiUrl } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import { authHeaderFromToken, PREMIUM_LOGIN_REQUIRED_MESSAGE } from "@/lib/premium";
+import TestEventName from "@/components/TestEventName";
 
 type LiveCompetition = {
   id: number;
@@ -19,6 +20,7 @@ type LiveCompetition = {
   organizer_full_name: string;
   status: string;
   completed_at: string;
+  expires_at?: string;
 };
 
 type LiveCategory = {
@@ -70,13 +72,14 @@ function formatUpdatedAt(value: string) {
   );
 }
 
-export default function LiveLeaderboardPage() {
+function LiveLeaderboardContent() {
   const params = useParams<{
     competitionId: string;
     categoryId: string;
   }>();
   const competitionId = Number(params.competitionId);
   const categoryId = params.categoryId;
+  const isTest = useSearchParams().get("test") === "1";
 
   const [leaderboard, setLeaderboard] = useState<LiveLeaderboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +106,7 @@ export default function LiveLeaderboardPage() {
     async function loadLeaderboard() {
       try {
         const response = await fetch(
-          apiUrl(`/live-results/competitions/${competitionId}/categories/${categoryId}`),
+          apiUrl(`/live-results/${isTest ? "test-competitions" : "competitions"}/${competitionId}/categories/${categoryId}`),
           {
             headers: authHeaderFromToken(token),
             cache: "no-store",
@@ -140,16 +143,16 @@ export default function LiveLeaderboardPage() {
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [categoryId, competitionId]);
+  }, [categoryId, competitionId, isTest]);
 
   const updatedAt = formatUpdatedAt(leaderboard?.updated_at || "");
 
   return (
-    <CompetitionParticipationProvider competitionId={competitionId}>
+    <CompetitionParticipationProvider competitionId={competitionId} isTest={isTest}>
     <main className="min-h-screen px-6 py-10">
       <div className="w-full">
         <Link
-          href={`/live-results/${competitionId}`}
+          href={`/live-results/${competitionId}${isTest ? "?test=1" : ""}`}
           className="ui-button mb-6 inline-flex rounded-xl bg-red-700 px-5 py-3 font-bold text-white transition hover:bg-red-600"
         >
           Wróć do kategorii
@@ -191,7 +194,7 @@ export default function LiveLeaderboardPage() {
               </DisciplineParticipationCard>
 
               <p className="text-zinc-600 dark:text-gray-400">
-                {leaderboard.competition.name} • {leaderboard.competition.location} • {leaderboard.competition.date}
+                {isTest ? <TestEventName name={leaderboard.competition.name} expiresAt={leaderboard.competition.expires_at} /> : leaderboard.competition.name} • {leaderboard.competition.location} • {leaderboard.competition.date}
               </p>
             </div>
 
@@ -199,6 +202,7 @@ export default function LiveLeaderboardPage() {
               shooters={leaderboard.shooters}
               description="Lista sortuje się automatycznie od najwyższego wyniku."
               emptyMessage="Brak zawodników w tej klasyfikacji."
+              linkProfiles={!isTest}
             />
           </>
         )}
@@ -206,4 +210,8 @@ export default function LiveLeaderboardPage() {
     </main>
     </CompetitionParticipationProvider>
   );
+}
+
+export default function LiveLeaderboardPage() {
+  return <Suspense fallback={null}><LiveLeaderboardContent /></Suspense>;
 }

@@ -32,6 +32,7 @@ type ResultsLeaderboardTableProps = {
   description: string;
   emptyMessage: string;
   showLicense?: boolean;
+  linkProfiles?: boolean;
 };
 
 function shooterName(shooter: ResultShooter) {
@@ -63,6 +64,7 @@ export default function ResultsLeaderboardTable({
   description,
   emptyMessage,
   showLicense = false,
+  linkProfiles = true,
 }: ResultsLeaderboardTableProps) {
   const [filter, setFilter] = useState("");
   const showRoundScores = shooters.some((shooter) => (shooter.round_scores?.length || 0) > 0);
@@ -170,12 +172,12 @@ export default function ResultsLeaderboardTable({
                   </td>
 
                   <td className="whitespace-nowrap px-4 py-3">
-                    <AthleteProfileLink
+                    {linkProfiles ? <AthleteProfileLink
                       href={`/profile/${shooter.participant_id}`}
                       name={shooterName(shooter)}
                       photoUrl={shooter.profile_photo_url}
                       className="font-semibold text-zinc-950 transition hover:text-green-700 dark:text-white dark:hover:text-green-300"
-                    />
+                    /> : <span className="font-semibold text-zinc-950 dark:text-white">{shooterName(shooter)}</span>}
                   </td>
 
                   {showDynamicStageScores ? (

@@ -2,14 +2,15 @@
 
 import PremiumAccessMessage from "@/components/PremiumAccessMessage";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
 import ResultCategoryList from "@/app/components/ResultCategoryList";
 import { CompetitionParticipationProvider } from "@/app/components/CompetitionParticipation";
 import { apiUrl } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import { authHeaderFromToken, PREMIUM_LOGIN_REQUIRED_MESSAGE } from "@/lib/premium";
+import TestEventName from "@/components/TestEventName";
 
 type LiveCategory = {
   id: string;
@@ -28,11 +29,13 @@ type LiveCompetitionDetails = {
   status: string;
   completed_at: string;
   categories: LiveCategory[];
+  expires_at?: string;
 };
 
-export default function LiveCompetitionPage() {
+function LiveCompetitionContent() {
   const params = useParams<{ competitionId: string }>();
   const competitionId = Number(params.competitionId);
+  const isTest = useSearchParams().get("test") === "1";
 
   const [competition, setCompetition] = useState<LiveCompetitionDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,7 +62,7 @@ export default function LiveCompetitionPage() {
     async function loadCompetition() {
       try {
         const response = await fetch(
-          apiUrl(`/live-results/competitions/${competitionId}`),
+          apiUrl(`/live-results/${isTest ? "test-competitions" : "competitions"}/${competitionId}`),
           {
             headers: authHeaderFromToken(token),
             cache: "no-store",
@@ -96,7 +99,7 @@ export default function LiveCompetitionPage() {
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [competitionId]);
+  }, [competitionId, isTest]);
 
   const disciplineCategories = competition?.categories.filter(
     (category) => category.type === "discipline"
@@ -106,7 +109,7 @@ export default function LiveCompetitionPage() {
   ) || [];
 
   return (
-    <CompetitionParticipationProvider competitionId={competitionId}>
+    <CompetitionParticipationProvider competitionId={competitionId} isTest={isTest}>
     <main className="min-h-screen px-6 py-10">
       <div className="w-full">
         <Link
@@ -138,7 +141,7 @@ export default function LiveCompetitionPage() {
               </p>
 
               <h1 className="mb-3 text-4xl font-bold text-zinc-950 dark:text-white sm:text-5xl">
-                {competition.name}
+                {isTest ? <TestEventName name={competition.name} expiresAt={competition.expires_at} /> : competition.name}
               </h1>
 
               <div className="flex flex-wrap gap-x-5 gap-y-2 text-zinc-600 dark:text-gray-400">
@@ -158,12 +161,14 @@ export default function LiveCompetitionPage() {
                   categories={disciplineCategories}
                   emptyMessage="Brak konkurencji w tych zawodach."
                   hrefPrefix={`/live-results/${competition.id}`}
+                  isTest={isTest}
                 />
               ) : (
                 <ResultCategoryList
                   categories={disciplineCategories}
                   emptyMessage="Brak konkurencji w tych zawodach."
                   hrefPrefix={`/live-results/${competition.id}`}
+                  isTest={isTest}
                 />
               )}
             </section>
@@ -176,6 +181,7 @@ export default function LiveCompetitionPage() {
               <ResultCategoryList
                 categories={aggregateCategories}
                 hrefPrefix={`/live-results/${competition.id}`}
+                isTest={isTest}
               />
             </section>
           </>
@@ -184,4 +190,8 @@ export default function LiveCompetitionPage() {
     </main>
     </CompetitionParticipationProvider>
   );
+}
+
+export default function LiveCompetitionPage() {
+  return <Suspense fallback={null}><LiveCompetitionContent /></Suspense>;
 }
