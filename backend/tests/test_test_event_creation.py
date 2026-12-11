@@ -68,6 +68,17 @@ class TestEventCreationTests(unittest.TestCase):
             self.assertEqual(len(c.execute(select(self.metadata.tables["test_event_lifetimes"])).all()), 1)
         self.assertEqual(self.db.query(Competition).one().name, "Prawdziwe")
 
+    def test_finish_check_reads_only_the_test_database(self):
+        from models import CompetitionParticipant
+        created = main.create_isolated_test_event(self.data(), None, self.owner, self.db)
+        event_id = created["competition_id"]
+        with sessionmaker(bind=self.isolated)() as test_db:
+            test_db.get(Competition, event_id).status = "started"
+            test_db.add(CompetitionParticipant(competition_id=event_id, user_email="test@example.test", entry_type="shooter"))
+            test_db.commit()
+        self.assertEqual(main.check_test_event_finish(event_id, self.owner), {"unjudged_count": 1})
+        self.assertEqual(self.db.query(CompetitionParticipant).count(), 0)
+
     def test_rejects_date_beyond_48_hours_without_writes(self):
         later = (datetime.now(main.APP_TIMEZONE).date() + timedelta(days=4)).isoformat()
         with self.assertRaises(HTTPException) as error:

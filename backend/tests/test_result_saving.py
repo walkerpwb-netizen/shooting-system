@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from database import Base
-from models import Competition, CompetitionParticipant, Discipline, DisciplineResult, ParticipantDiscipline, User
+from models import Competition, CompetitionParticipant, CompetitionStage, Discipline, DisciplineResult, ParticipantDiscipline, StageScore, User
 from result_store import save_discipline_result
 
 
@@ -58,6 +58,39 @@ class ResultSavingTests(unittest.TestCase):
         )
         values.update(changes)
         return save_discipline_result(self.db, **values)
+
+    def test_finish_check_counts_shooters_with_incomplete_results_once(self):
+        self.db.add_all([
+            Discipline(id=2, competition_id=1, name="Druga", scoring_type="points", shots_count=10),
+            CompetitionParticipant(id=2, competition_id=1, user_email="second@example.test", entry_type="shooter"),
+            CompetitionParticipant(id=3, competition_id=1, user_email="judge@example.test", entry_type="judge"),
+            ParticipantDiscipline(participant_id=1, discipline_id=2, ammo_type="own"),
+            ParticipantDiscipline(participant_id=2, discipline_id=1, ammo_type="own"),
+        ])
+        self.db.commit()
+        self.assertEqual(main.count_unjudged_competition_shooters(1, self.db), 2)
+        self.save(points="0")
+        self.save(discipline_id=2)
+        self.db.commit()
+        self.assertEqual(main.count_unjudged_competition_shooters(1, self.db), 1)
+        self.save(participant_id=2)
+        self.db.commit()
+        self.assertEqual(main.count_unjudged_competition_shooters(1, self.db), 0)
+        with patch("main.auto_complete_started_competitions"):
+            owner = User(email="judge@example.test", role="organizer")
+            self.assertEqual(main.check_competition_finish(1, owner, self.db), {"unjudged_count": 0})
+
+    def test_finish_check_requires_all_dynamic_stages(self):
+        self.db.get(Discipline, 1).discipline_type = next(iter(main.DYNAMIC_STAGE_DISCIPLINE_TYPES))
+        self.db.add_all([CompetitionStage(id=1, competition_id=1, discipline_id=1, stage_number=1, name="Tor 1"),
+                         CompetitionStage(id=2, competition_id=1, discipline_id=1, stage_number=2, name="Tor 2")])
+        self.save()
+        self.db.add(StageScore(stage_id=1, competition_id=1, discipline_id=1, competitor_id=1, time_seconds="10"))
+        self.db.commit()
+        self.assertEqual(main.count_unjudged_competition_shooters(1, self.db), 1)
+        self.db.add(StageScore(stage_id=2, competition_id=1, discipline_id=1, competitor_id=1, time_seconds="10"))
+        self.db.commit()
+        self.assertEqual(main.count_unjudged_competition_shooters(1, self.db), 0)
 
     def test_repeated_save_keeps_one_result_and_one_score(self):
         result_id = self.save().id

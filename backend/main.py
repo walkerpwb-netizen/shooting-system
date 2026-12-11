@@ -14077,6 +14077,50 @@ def start_test_event(competition_id: int, user: User = Depends(get_current_organ
         return {"message": "Wydarzenie testowe rozpoczęte", "competition_id": competition.id, "status": competition.status}
 
 
+def count_unjudged_competition_shooters(competition_id: int, db):
+    """Count each shooter once if any registered discipline lacks a complete result."""
+    participants = db.query(CompetitionParticipant.id).filter(
+        CompetitionParticipant.competition_id == competition_id, shooter_entry_filter()
+    ).all()
+    registrations = db.query(ParticipantDiscipline.participant_id, ParticipantDiscipline.discipline_id).join(
+        CompetitionParticipant, CompetitionParticipant.id == ParticipantDiscipline.participant_id
+    ).filter(CompetitionParticipant.competition_id == competition_id, shooter_entry_filter()).all()
+    results = {(row.participant_id, row.discipline_id) for row in db.query(DisciplineResult).filter(
+        DisciplineResult.competition_id == competition_id, func.trim(DisciplineResult.points) != ""
+    ).all()}
+    disciplines = {row.id: row for row in db.query(Discipline).filter(Discipline.competition_id == competition_id).all()}
+    stages = {}
+    for stage in db.query(CompetitionStage).filter(CompetitionStage.competition_id == competition_id).all():
+        stages.setdefault(stage.discipline_id, set()).add(stage.id)
+    scores = {}
+    for score in db.query(StageScore).filter(StageScore.competition_id == competition_id).all():
+        scores.setdefault((score.competitor_id, score.discipline_id), set()).add(score.stage_id)
+    registered = {}
+    for participant_id, discipline_id in registrations:
+        registered.setdefault(participant_id, set()).add(discipline_id)
+    missing = 0
+    for (participant_id,) in participants:
+        discipline_ids = registered.get(participant_id, set())
+        if not discipline_ids or any(
+            (participant_id, discipline_id) not in results
+            or (discipline_id in disciplines
+                and is_dynamic_stage_discipline_type(disciplines[discipline_id].discipline_type or "")
+                and (not stages.get(discipline_id) or not stages[discipline_id].issubset(scores.get((participant_id, discipline_id), set()))))
+            for discipline_id in discipline_ids
+        ):
+            missing += 1
+    return missing
+
+
+@app.get("/test-events/{competition_id}/finish-check")
+def check_test_event_finish(competition_id: int, user: User = Depends(get_current_organizer)):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if competition.status != "started":
+            raise HTTPException(status_code=400, detail="Zakończyć można tylko rozpoczęte wydarzenie")
+        return {"unjudged_count": count_unjudged_competition_shooters(competition.id, test_db)}
+
+
 @app.put("/test-events/{competition_id}/finish")
 def finish_test_event(competition_id: int, user: User = Depends(get_current_organizer)):
     with Session(isolated_test_engine()) as test_db, test_db.begin():
@@ -18925,6 +18969,19 @@ def cancel_competition(
         "push_notifications": push_result,
         "participants_count": len(participants),
     }
+
+
+@app.get("/competitions/{competition_id}/finish-check")
+def check_competition_finish(competition_id: int, user: User = Depends(get_current_organizer), db=Depends(get_db)):
+    auto_complete_started_competitions(db)
+    competition = db.query(Competition).filter(Competition.id == competition_id).first()
+    if not competition:
+        raise HTTPException(status_code=404, detail="Zawody nie istnieją")
+    if not can_manage_competition(user, competition):
+        raise HTTPException(status_code=403, detail="Brak dostępu")
+    if competition.status != "started":
+        raise HTTPException(status_code=400, detail="Zakończyć można tylko rozpoczęte zawody")
+    return {"unjudged_count": count_unjudged_competition_shooters(competition.id, db)}
 
 
 @app.put("/competitions/{competition_id}/finish")

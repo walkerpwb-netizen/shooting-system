@@ -1442,30 +1442,36 @@ function OrganizerContent() {
   }
 
   async function handleFinishCompetition(competition: Competition) {
-    const confirmed = window.confirm(
-      "Czy na pewno chcesz zakończyć zawody? Po zakończeniu trafią do zakończonych zawodów."
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
     try {
+      const isTraining = competition.event_type === "training";
+      let confirmation = "Czy na pewno chcesz zakończyć szkolenie?";
+      if (!isTraining) {
+        const checkResponse = await authFetch(organizerApiUrl(`/competitions/${competition.id}/finish-check`));
+        const checkData = await checkResponse.json();
+        if (!checkResponse.ok) {
+          setMessage(checkData.detail || "Nie udało się sprawdzić ocen zawodników ❌");
+          return;
+        }
+        const count = checkData.unjudged_count;
+        confirmation = count === 0
+          ? "Wszyscy zawodnicy zostali ocenieni. Czy na pewno chcesz zakończyć te zawody?"
+          : `Liczba zawodników bez kompletu ocen: ${count}. Czy na pewno chcesz zakończyć te zawody?`;
+      }
+      if (!window.confirm(confirmation)) return;
+
       const response = await authFetch(
         organizerApiUrl(`/competitions/${competition.id}/finish`),
-        {
-          method: "PUT",
-        }
+        { method: "PUT" }
       );
-
       const data = await response.json();
-
       if (!response.ok) {
-        setMessage(data.detail || "Nie udało się zakończyć zawodów ❌");
+        setMessage(data.detail || "Nie udało się zakończyć wydarzenia ❌");
         return;
       }
 
-      setMessage("Zawody zakończone ✅");
+      setMessage(isTraining
+        ? "Szkolenie zostało poprawnie zakończone i przeniesione do zakładki Historyczne ✅"
+        : "Zawody zostały poprawnie zakończone i przeniesione do zakładki Historyczne ✅");
       fetchOrganizerCompetitions();
     } catch (error) {
       console.error(error);
