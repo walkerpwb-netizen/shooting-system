@@ -15015,9 +15015,20 @@ def generate_test_participant(
             selected = [secrets.choice(disciplines)]
         identifier = uuid4().hex
         now = datetime.now(APP_TIMEZONE).isoformat()
+        bot_names = (
+            ("Jan", "Kowalski"), ("Anna", "Nowak"), ("Piotr", "Wiśniewski"),
+            ("Maria", "Wójcik"), ("Marek", "Kamiński"), ("Katarzyna", "Lewandowska"),
+            ("Tomasz", "Zieliński"), ("Agnieszka", "Szymańska"), ("Paweł", "Woźniak"),
+            ("Magdalena", "Dąbrowska"), ("Michał", "Kozłowski"), ("Ewa", "Jankowska"),
+        )
+        used_names = {(first, last) for first, last in db.query(
+            CompetitionParticipant.first_name, CompetitionParticipant.last_name
+        ).filter(CompetitionParticipant.competition_id == competition.id).all()}
+        available_names = [(first, last) for first, last in bot_names if (f"{first} Bot", last) not in used_names]
+        first_name, last_name = secrets.choice(available_names or bot_names)
         participant = CompetitionParticipant(
             competition_id=competition.id, user_email=f"virtual-{identifier}@test.invalid",
-            first_name="Wirtualny", last_name=f"Zawodnik {identifier[:8]}",
+            first_name=f"{first_name} Bot", last_name=last_name,
             license_number=f"TEST-{identifier[:7].upper()}", club="TEST", entry_type="shooter", total_fee="0",
             checked_in=0, paid=0,
         )
@@ -15050,25 +15061,31 @@ def organizer_add_manual_participant(
     db=Depends(get_db),
 ):
     auto_complete_started_competitions(db)
-
-    competition = (
-        db.query(Competition)
-        .filter(Competition.id == competition_id)
-        .first()
-    )
-
+    competition = db.query(Competition).filter(Competition.id == competition_id).first()
     if not competition:
-        raise HTTPException(
-            status_code=404,
-            detail="Zawody nie istnieją"
-        )
-
+        raise HTTPException(status_code=404, detail="Zawody nie istnieją")
     if competition.created_by != user.email and not has_role(user, "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail="Nie masz dostępu do tych zawodów"
-        )
+        raise HTTPException(status_code=403, detail="Nie masz dostępu do tych zawodów")
+    result = add_manual_participant_to_competition(competition, data, db, db)
+    db.commit()
+    return result
 
+
+@app.post("/test-events/{competition_id}/manual-participants")
+def add_manual_test_participant(
+    competition_id: int,
+    data: ManualParticipantData,
+    user: User = Depends(get_current_organizer),
+    db=Depends(get_db),
+):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        if is_training_event(competition):
+            raise HTTPException(status_code=400, detail="Ręczne dodawanie jest dostępne tylko dla zawodów")
+        return add_manual_participant_to_competition(competition, data, test_db, db)
+
+
+def add_manual_participant_to_competition(competition, data, db, catalog_db):
     if competition.status != "started":
         raise HTTPException(
             status_code=400,
@@ -15090,13 +15107,13 @@ def organizer_add_manual_participant(
     selected_catalog_club = None
     if club.casefold() != "brak":
         if data.catalog_club_id:
-            selected_catalog_club = db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, PzssCatalogClub.id == data.catalog_club_id).first()
+            selected_catalog_club = catalog_db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, PzssCatalogClub.id == data.catalog_club_id).first()
         else:
-            matches = db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, func.lower(PzssCatalogClub.short_name) == club.lower()).all()
+            matches = catalog_db.query(PzssCatalogClub).filter(PzssCatalogClub.active == True, func.lower(PzssCatalogClub.short_name) == club.lower()).all()
             if len(matches) > 1:
                 raise HTTPException(status_code=400, detail="Wybierz konkretny klub z listy PZSS — nazwa występuje więcej niż raz")
             selected_catalog_club = matches[0] if matches else None
-        if db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first() and not selected_catalog_club:
+        if catalog_db.query(PzssCatalogClub.id).filter(PzssCatalogClub.active == True).first() and not selected_catalog_club:
             raise HTTPException(status_code=400, detail="Wybierz klub z listy PZSS albo wpisz Brak")
         if selected_catalog_club:
             club = selected_catalog_club.short_name
@@ -15182,8 +15199,7 @@ def organizer_add_manual_participant(
     )
 
     db.add(participant)
-    db.commit()
-    db.refresh(participant)
+    db.flush()
 
     for selected_discipline in data.disciplines:
         division, power_factor = normalize_participant_dynamic_fields(
@@ -15201,12 +15217,11 @@ def organizer_add_manual_participant(
 
         db.add(participant_discipline)
 
-    db.commit()
-    db.refresh(participant)
+    db.flush()
 
     return {
         "message": "Zawodnik dodany i opłacony",
-        "participant": participant_payment_row(participant, db),
+        "participant": participant_payment_row(participant, db, catalog_db),
     }
 
 

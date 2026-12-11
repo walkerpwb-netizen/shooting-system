@@ -53,6 +53,9 @@ class VirtualParticipantTests(unittest.TestCase):
             participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
             entry = c.execute(select(self.metadata.tables["participant_disciplines"])).mappings().one()
             self.assertTrue(participant["user_email"].endswith("@test.invalid"))
+            self.assertTrue(participant["first_name"].endswith(" Bot"))
+            self.assertTrue(participant["last_name"].isalpha())
+            self.assertEqual(result["name"], f"{participant['first_name']} {participant['last_name']}")
             self.assertRegex(participant["license_number"], r"^TEST-[0-9A-F]{7}$")
             self.assertEqual((participant["checked_in"], participant["paid"], participant["total_fee"]), (0, 0, "50.00"))
             self.assertIn(entry["division"], main.DYNAMIC_DISCIPLINE_DIVISIONS["ipsc-pistol"])
@@ -60,6 +63,66 @@ class VirtualParticipantTests(unittest.TestCase):
         with self.primary.connect() as c:
             self.assertEqual(c.execute(select(Competition.__table__.c.name)).scalar_one(), "Real")
             self.assertEqual(c.execute(select(main.CompetitionParticipant.__table__)).all(), [])
+
+    def test_manual_entry_is_isolated_confirmed_and_available_for_judging(self):
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["competitions"].update().values(status="started"))
+        with sessionmaker(bind=self.primary)() as primary_db:
+            primary_db.add(main.PzssCatalogClub(id=1, short_name="Klub", full_name="Klub Testowy", license_number="123", active=True))
+            primary_db.commit()
+            data = main.ManualParticipantData(first_name="Jan", last_name="Testowy", birth_date="1990-01-01",
+                license_number="Brak", club="Klub", catalog_club_id=1,
+                disciplines=[main.JoinDisciplineData(discipline_id=1, ammo_type="own", division="Production", power_factor="minor")])
+            result = main.add_manual_test_participant(1, data, self.owner, primary_db)
+            participant_id = result["participant"]["id"]
+            self.assertEqual((result["participant"]["checked_in"], result["participant"]["paid"], result["participant"]["total_fee"]), (True, True, "50.00"))
+            detail = main.get_organizer_test_event(1, self.owner, primary_db)
+            self.assertEqual(detail["participants"][0]["first_name"], "Jan")
+            with patch.object(main, "judge_can_access_discipline", return_value=True):
+                shooters = main.get_test_event_judge_shooters(1, 1, self.owner, primary_db)
+                self.assertEqual(shooters["shooters"][0]["participant_id"], participant_id)
+                saved = main.save_test_event_judge_result(1, 1, main.JudgeResultData(participant_id=participant_id, points="42"), self.owner)
+                self.assertEqual(saved["points"], "42")
+            self.assertEqual(primary_db.query(main.CompetitionParticipant).count(), 0)
+            self.assertEqual(primary_db.query(main.DisciplineResult).count(), 0)
+        with self.isolated.connect() as c:
+            participant = c.execute(select(self.metadata.tables["competition_participants"])).mappings().one()
+            self.assertEqual((participant["catalog_club_id"], participant["club"]), (1, "Klub"))
+            self.assertEqual(c.execute(select(self.metadata.tables["discipline_results"].c.points)).scalar_one(), "42")
+
+    def test_manual_entry_in_real_competition_still_uses_real_database(self):
+        data = main.ManualParticipantData(first_name="Jan", last_name="Realny", birth_date="1990-01-01",
+            license_number="Brak", club="Brak", disciplines=[main.JoinDisciplineData(discipline_id=1, ammo_type="own")])
+        with sessionmaker(bind=self.primary)() as primary_db:
+            primary_db.get(Competition, 1).status = "started"
+            primary_db.add(main.Discipline(id=1, competition_id=1, name="Pistolet", scoring_type="points", shots_count=10))
+            primary_db.commit()
+            with patch.object(main, "auto_complete_started_competitions"):
+                result = main.organizer_add_manual_participant(1, data, self.owner, primary_db)
+            self.assertTrue(result["participant"]["paid"])
+            self.assertEqual(primary_db.query(main.CompetitionParticipant).one().last_name, "Realny")
+        with self.isolated.connect() as c:
+            self.assertEqual(c.execute(select(self.metadata.tables["competition_participants"])).all(), [])
+
+    def test_manual_entry_checks_owner_status_expiry_and_limits(self):
+        data = main.ManualParticipantData(first_name="Jan", last_name="Testowy", birth_date="1990-01-01",
+            license_number="Brak", club="Brak", disciplines=[main.JoinDisciplineData(discipline_id=1, ammo_type="own", division="Production", power_factor="minor")])
+        with sessionmaker(bind=self.primary)() as primary_db:
+            with self.assertRaises(HTTPException):
+                main.add_manual_test_participant(1, data, self.owner, primary_db)
+            with self.isolated.begin() as c:
+                c.execute(self.metadata.tables["competitions"].update().values(status="started", participant_limit=1))
+            with self.assertRaises(HTTPException) as denied:
+                main.add_manual_test_participant(1, data, User(email="other@example.test", role="organizer"), primary_db)
+            self.assertEqual(denied.exception.status_code, 403)
+            main.add_manual_test_participant(1, data, self.owner, primary_db)
+            with self.assertRaises(HTTPException):
+                main.add_manual_test_participant(1, data, self.owner, primary_db)
+            with self.isolated.begin() as c:
+                c.execute(self.metadata.tables["test_event_lifetimes"].update().values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+            with self.assertRaises(HTTPException) as expired:
+                main.add_manual_test_participant(1, data, self.owner, primary_db)
+            self.assertEqual(expired.exception.status_code, 404)
 
     def test_generated_license_numbers_use_random_identifiers(self):
         identifiers = [UUID("12345678-0000-4000-8000-000000000000"), UUID("abcdef01-0000-4000-8000-000000000000")]

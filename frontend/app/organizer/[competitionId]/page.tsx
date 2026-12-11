@@ -664,7 +664,7 @@ function OrganizerCompetitionContent() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/organizer/competitions/${competition.id}/manual-participants`),
+        apiUrl(`${testMode ? "/test-events" : "/organizer/competitions"}/${competition.id}/manual-participants`),
         {
           method: "POST",
           headers: {
@@ -1848,7 +1848,7 @@ function OrganizerCompetitionContent() {
                   </div>
                 )}
 
-                {!testMode && !isTraining && competition.status === "started" && (
+                {!isTraining && competition.status === "started" && (
                   <div className="mb-4">
                     <button
                       type="button"
