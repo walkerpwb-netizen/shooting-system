@@ -859,12 +859,14 @@ function stageHasPaperScoring(stage: CompetitionStage) {
 }
 
 function stageHasNoShootScoring(stage: CompetitionStage) {
-  return Number(stage.paper_no_shoots || 0) + Number(stage.steel_no_shoots || 0) > 0;
+  return numericPenalty(stage.penalty_no_shoot) !== 0
+    && Number(stage.paper_no_shoots || 0) + Number(stage.steel_no_shoots || 0) > 0;
 }
 
 function visibleCustomPenalties(stage: CompetitionStage, input: StageScoreInput) {
   return input.custom_penalties.filter((penalty, index) =>
     Boolean((stage.custom_penalties[index]?.name || "").trim())
+      && numericPenalty(stage.custom_penalties[index]?.value || "0") !== 0
   );
 }
 
@@ -890,10 +892,10 @@ function sanitizeStageScoreInput(stage: CompetitionStage, input: StageScoreInput
     mini_plate_hits: activeTargetCount(stage.mini_plates) ? clampedInput.mini_plate_hits : 0,
     mini_plate_misses: activeTargetCount(stage.mini_plates) ? clampedInput.mini_plate_misses : 0,
     no_shoots: hasNoShoots ? clampedInput.no_shoots : 0,
-    procedurals: 0,
-    ftsa: 0,
-    extra_shots: 0,
-    extra_hits: 0,
+    procedurals: numericPenalty(stage.penalty_procedural) !== 0 ? clampedInput.procedurals : 0,
+    ftsa: numericPenalty(stage.penalty_ftsa) !== 0 ? clampedInput.ftsa : 0,
+    extra_shots: numericPenalty(stage.penalty_extra_shot) !== 0 ? clampedInput.extra_shots : 0,
+    extra_hits: numericPenalty(stage.penalty_extra_hit) !== 0 ? clampedInput.extra_hits : 0,
     custom_penalties: visibleCustomPenalties(stage, input),
   };
 }
@@ -966,10 +968,10 @@ function clampStageScoreCounters(stage: CompetitionStage, input: StageScoreInput
   next.mini_plate_hits = clampCounterValue(next.mini_plate_hits, miniPlateLimit);
   next.mini_plate_misses = missFieldsEnabled ? Math.max(miniPlateLimit - next.mini_plate_hits, 0) : 0;
   next.no_shoots = hasNoShoots ? clampCounterValue(next.no_shoots, noShootLimit) : 0;
-  next.procedurals = 0;
-  next.ftsa = 0;
-  next.extra_shots = 0;
-  next.extra_hits = 0;
+  next.procedurals = clampCounterValue(next.procedurals);
+  next.ftsa = clampCounterValue(next.ftsa);
+  next.extra_shots = clampCounterValue(next.extra_shots);
+  next.extra_hits = clampCounterValue(next.extra_hits);
 
   return next;
 }
@@ -1012,6 +1014,10 @@ function dynamicStagePreview(stage: CompetitionStage, input: StageScoreInput) {
   const penaltyPoints =
     (sanitizedInput.paper_misses + steelMisses) * numericPenalty(stage.penalty_miss)
     + sanitizedInput.no_shoots * numericPenalty(stage.penalty_no_shoot)
+    + sanitizedInput.procedurals * numericPenalty(stage.penalty_procedural)
+    + sanitizedInput.ftsa * numericPenalty(stage.penalty_ftsa)
+    + sanitizedInput.extra_shots * numericPenalty(stage.penalty_extra_shot)
+    + sanitizedInput.extra_hits * numericPenalty(stage.penalty_extra_hit)
     + sanitizedInput.custom_penalties.reduce((sum, penalty) => sum + penalty.count * numericPenalty(penalty.value), 0);
   const finalPoints = Math.max(positivePoints + penaltyPoints, 0);
   const hitFactor = time > 0 ? finalPoints / time : 0;
@@ -3410,6 +3416,10 @@ export default function JudgeDisciplinePage() {
                     ...(stageHasNoShootScoring(activeStage)
                       ? [{ field: "no_shoots" as StageScoreCounterField, label: "No Shoot" }]
                       : []),
+                    ...(numericPenalty(activeStage.penalty_procedural) !== 0 ? [{ field: "procedurals" as StageScoreCounterField, label: "Procedural" }] : []),
+                    ...(numericPenalty(activeStage.penalty_ftsa) !== 0 ? [{ field: "ftsa" as StageScoreCounterField, label: "FTSA" }] : []),
+                    ...(numericPenalty(activeStage.penalty_extra_shot) !== 0 ? [{ field: "extra_shots" as StageScoreCounterField, label: "Extra Shot" }] : []),
+                    ...(numericPenalty(activeStage.penalty_extra_hit) !== 0 ? [{ field: "extra_hits" as StageScoreCounterField, label: "Extra Hit" }] : []),
                   ];
 
                   if (!expanded) {
@@ -3582,12 +3592,12 @@ export default function JudgeDisciplinePage() {
                         })}
                       </div>
 
-                      {activeStage.custom_penalties.some((penalty) => penalty.name.trim()) && (
+                      {activeStage.custom_penalties.some((penalty) => penalty.name.trim() && numericPenalty(penalty.value) !== 0) && (
                         <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-3">
                           {input.custom_penalties.map((penalty, penaltyIndex) => {
                             const configuredPenaltyName = activeStage.custom_penalties[penaltyIndex]?.name || "";
 
-                            if (!configuredPenaltyName.trim()) {
+                            if (!configuredPenaltyName.trim() || numericPenalty(activeStage.custom_penalties[penaltyIndex]?.value || "0") === 0) {
                               return null;
                             }
 

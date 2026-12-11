@@ -49,6 +49,9 @@ jobs:
       - name: Test manual participant club discounts
         run: node --experimental-strip-types --test tests/manual-club-discount.test.mjs
 
+      - name: Test stage penalty calculation
+        run: node --test tests/stage-penalties.test.mjs
+
       - name: Build frontend
         run: npm run build
 

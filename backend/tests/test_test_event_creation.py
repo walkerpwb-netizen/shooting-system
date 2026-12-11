@@ -444,9 +444,11 @@ class TestEventCreationTests(unittest.TestCase):
         self.db.add(judge)
         self.db.commit()
         event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
-        stage = main.CompetitionStageData(stage_number=1, name="Stage", paper_targets=1, min_rounds=2)
+        stage = main.CompetitionStageData(stage_number=1, name="Stage", poppers=7, popper_points=10, min_rounds=7,
+            penalty_miss="0", penalty_procedural="-20", penalty_extra_shot="-30",
+            custom_penalties=[main.CustomPenaltyData(name="Kara", value="-5")])
         discipline = main.DisciplineData(name="IPSC", description="", discipline_type="ipsc-pistol",
-            scoring_type="points", shots_count=2, ammo_type="own", ammo_price="", stages=[stage])
+            scoring_type="points", shots_count=7, ammo_type="own", ammo_price="", stages=[stage])
         discipline_id = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
         main.invite_test_event_judge(event_id, main.JudgeInvitationData(judge_email=judge.email, discipline_ids=[discipline_id]), self.owner, self.db)
         main.publish_test_event(event_id, self.owner)
@@ -454,9 +456,13 @@ class TestEventCreationTests(unittest.TestCase):
         main.start_test_event(event_id, self.owner)
         with self.isolated.connect() as c:
             stage_id = c.execute(select(self.metadata.tables["competition_stages"].c.id)).scalar_one()
-        score = main.StageScoreData(competitor_id=virtual["participant_id"], time_seconds="5", hits_a=2)
+        score = main.StageScoreData(competitor_id=virtual["participant_id"], time_seconds="10", popper_hits=7,
+            procedurals=1, extra_shots=1, custom_penalties=[main.StageScoreCustomPenaltyData(name="Kara", count=1, value="-5")])
         result = main.save_test_event_stage_score(event_id, discipline_id, stage_id, score, judge, self.db)
         self.assertEqual(result["score"]["competitor_id"], virtual["participant_id"])
+        self.assertEqual(float(result["score"]["penalty_points"]), -55)
+        self.assertEqual(float(result["score"]["final_points"]), 15)
+        self.assertEqual(float(result["score"]["hit_factor"]), 1.5)
         self.assertEqual(len(result["classification"]), 1)
         self.assertEqual(main.get_test_event_stage(event_id, discipline_id, stage_id, judge)["id"], stage_id)
         self.assertEqual(len(main.get_test_event_stages(event_id, discipline_id, judge)), 1)

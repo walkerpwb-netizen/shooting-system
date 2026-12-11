@@ -409,7 +409,7 @@ function createBlankStage(stageNumber: number, source?: DynamicStage): DynamicSt
     penalty_extra_hit: source?.penalty_extra_hit || "-10",
     custom_penalties: source?.custom_penalties?.length
       ? source.custom_penalties.map((penalty) => ({ ...penalty }))
-      : [{ name: "", value: "-10" }],
+      : [{ name: "", value: "0" }],
   };
 
   return {
@@ -3472,6 +3472,7 @@ function OrganizerContent() {
                                     </div>
                                   </div>
 
+                                  <p className="text-sm text-gray-300">Zaznacz kary używane w sędziowaniu i wpisz ich wartość punktową. Odznaczenie ustawia wartość na 0.</p>
                                   <div className="grid gap-4 md:grid-cols-3">
                                     {[
                                       ["penalty_miss", "Miss"],
@@ -3480,23 +3481,36 @@ function OrganizerContent() {
                                       ["penalty_ftsa", "FTSA"],
                                       ["penalty_extra_shot", "Extra Shot"],
                                       ["penalty_extra_hit", "Extra Hit"],
-                                    ].map(([field, label]) => (
-                                      <label key={field}>
-                                        <span className="mb-2 block text-sm font-semibold text-white">{label}</span>
-                                        <input
-                                          type="number"
-                                          step="0.01"
-                                          value={String(stage[field as keyof DynamicStage] || "")}
-                                          onChange={(event) => updateStageField(
-                                            index,
-                                            stageIndex,
-                                            field as keyof DynamicStage,
-                                            event.target.value as never
-                                          )}
-                                          className={requiredFieldClass(hasText(String(stage[field as keyof DynamicStage] || "")))}
-                                        />
-                                      </label>
-                                    ))}
+                                    ].map(([field, label]) => {
+                                      const value = String(stage[field as keyof DynamicStage] ?? "0");
+                                      const enabled = Number(value.replace(",", ".")) !== 0;
+                                      return (
+                                        <div key={field}>
+                                          <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-white">
+                                            <input
+                                              type="checkbox"
+                                              checked={enabled}
+                                              onChange={(event) => updateStageField(
+                                                index, stageIndex, field as keyof DynamicStage,
+                                                (event.target.checked ? "-10" : "0") as never
+                                              )}
+                                            />
+                                            {label}
+                                          </label>
+                                          <input
+                                            type="number"
+                                            step="1"
+                                            aria-label={`Wartość kary ${label}`}
+                                            value={value}
+                                            onChange={(event) => updateStageField(
+                                              index, stageIndex, field as keyof DynamicStage,
+                                              event.target.value as never
+                                            )}
+                                            className={requiredFieldClass(hasText(value))}
+                                          />
+                                        </div>
+                                      );
+                                    })}
                                   </div>
 
                                   <div className="grid gap-4 md:grid-cols-2">
@@ -3515,11 +3529,26 @@ function OrganizerContent() {
                                         className="w-full rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-white"
                                       />
                                     </label>
-                                    <label>
-                                      <span className="mb-2 block text-sm font-semibold text-white">Kara własna - wartość</span>
+                                    <div>
+                                      <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-white">
+                                        <input
+                                          type="checkbox"
+                                          checked={Number(stage.custom_penalties[0]?.value ?? "0") !== 0}
+                                          onChange={(event) => {
+                                            const customPenalties = [...stage.custom_penalties];
+                                            customPenalties[0] = {
+                                              name: customPenalties[0]?.name || "",
+                                              value: event.target.checked ? "-10" : "0",
+                                            };
+                                            updateStageField(index, stageIndex, "custom_penalties", customPenalties);
+                                          }}
+                                        />
+                                        Kara własna
+                                      </label>
                                       <input
                                         type="number"
-                                        step="0.01"
+                                        step="1"
+                                        aria-label="Wartość kary własnej"
                                         value={stage.custom_penalties[0]?.value || "-10"}
                                         onChange={(event) => {
                                           const customPenalties = [...stage.custom_penalties];
@@ -3531,7 +3560,7 @@ function OrganizerContent() {
                                         }}
                                         className="w-full rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-white"
                                       />
-                                    </label>
+                                    </div>
                                   </div>
                                 </div>
                               </details>

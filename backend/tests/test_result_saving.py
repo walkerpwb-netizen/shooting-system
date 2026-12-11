@@ -92,6 +92,20 @@ class ResultSavingTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(main.count_unjudged_competition_shooters(1, self.db), 0)
 
+    def test_stage_penalties_match_judging_preview(self):
+        stage_data = main.CompetitionStageData(stage_number=1, name="Stage", poppers=7, popper_points=10,
+            penalty_miss="0", penalty_no_shoot="0", penalty_procedural="-20", penalty_ftsa="0",
+            penalty_extra_shot="-30", penalty_extra_hit="0",
+            custom_penalties=[main.CustomPenaltyData(name="Kara", value="-5")])
+        stage = CompetitionStage(competition_id=1, discipline_id=1, **main.normalize_stage_payloads([stage_data])[0])
+        score = main.StageScoreData(competitor_id=1, time_seconds="10", popper_hits=7, procedurals=1, extra_shots=1,
+            custom_penalties=[main.StageScoreCustomPenaltyData(name="Kara", count=1, value="-5")])
+        result = main.calculate_stage_score(stage, score)
+        self.assertEqual(float(result["positive_points"]), 70)
+        self.assertEqual(float(result["penalty_points"]), -55)
+        self.assertEqual(float(result["final_points"]), 15)
+        self.assertEqual(float(result["hit_factor"]), 1.5)
+
     def test_repeated_save_keeps_one_result_and_one_score(self):
         result_id = self.save().id
         self.db.commit()
