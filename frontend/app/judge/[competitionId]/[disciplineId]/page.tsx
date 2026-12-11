@@ -1872,6 +1872,15 @@ export default function JudgeDisciplinePage() {
         }
       }
 
+      if (!isDynamicStageDiscipline && !isPracticalShotgunDiscipline && competition?.status === "started") {
+        const firstHasResult = Boolean(firstShooter.points?.trim());
+        const secondHasResult = Boolean(secondShooter.points?.trim());
+
+        if (firstHasResult !== secondHasResult) {
+          return firstHasResult ? 1 : -1;
+        }
+      }
+
       const firstValue = getSortValue(firstShooter, sortField);
       const secondValue = getSortValue(secondShooter, sortField);
       const sortResult = firstValue.localeCompare(
@@ -1887,7 +1896,7 @@ export default function JudgeDisciplinePage() {
         ? sortResult
         : -sortResult;
     });
-  }, [activeStageScoreKey, isDynamicStageDiscipline, isPracticalShotgunDiscipline, shooterFilter, shooters, sortDirection, sortField]);
+  }, [activeStageScoreKey, competition?.status, isDynamicStageDiscipline, isPracticalShotgunDiscipline, shooterFilter, shooters, sortDirection, sortField]);
 
   const resultsEnabled = organizerTestMode || competition?.status === "started";
   const backHref = organizerTestMode
