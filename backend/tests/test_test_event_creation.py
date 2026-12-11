@@ -236,6 +236,64 @@ class TestEventCreationTests(unittest.TestCase):
         main.delete_test_event_discipline(event_id, discipline_id, self.owner)
         self.assertEqual(main.get_organizer_test_event(event_id, self.owner, self.db)["disciplines"], [])
 
+    def test_remove_test_judge_assignment_preserves_other_assignments_and_real_data(self):
+        judge = User(email="judge@example.test", first_name="Anna", last_name="Nowak", role="judge", is_active=1)
+        self.db.add(judge)
+        self.db.add(main.Discipline(id=1, competition_id=1, name="Realna", scoring_type="points", shots_count=10))
+        self.db.add(main.CompetitionParticipant(id=1, competition_id=1, user_email=judge.email, entry_type="judge"))
+        self.db.add(main.JudgeInvitation(id=1, competition_id=1, judge_email=judge.email, discipline_id=1))
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        self.assertEqual(event_id, 1)
+        discipline = main.DisciplineData(name="Testowa", description="", discipline_type="pistol-air-10m",
+                                         scoring_type="points", shots_count=10, ammo_type="own", ammo_price="")
+        first = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        second = main.add_test_event_discipline(event_id, discipline, self.owner)["discipline_id"]
+        main.invite_test_event_judge(event_id, main.JudgeInvitationData(judge_email=judge.email, discipline_ids=[first, second]), self.owner, self.db)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["competitions"].update().values(status="started"))
+            c.execute(self.metadata.tables["competition_participants"].insert().values(id=10, competition_id=event_id,
+                user_email="shooter@example.test", entry_type="shooter"))
+            c.execute(self.metadata.tables["discipline_results"].insert().values(competition_id=event_id, discipline_id=first,
+                participant_id=10, judge_email=judge.email, points="95"))
+        removal = main.JudgeAssignmentRemovalData(judge_email=judge.email, discipline_id=first)
+        with self.assertRaises(HTTPException) as denied:
+            main.remove_test_event_judge_assignment(event_id, removal, User(email="other@example.test", role="organizer"))
+        self.assertEqual(denied.exception.status_code, 403)
+        main.remove_test_event_judge_assignment(event_id, removal, self.owner)
+        detail = main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertEqual([row["discipline_id"] for row in detail["judge_assignments"]], [second])
+        with sessionmaker(bind=self.isolated)() as test_db:
+            self.assertFalse(main.judge_can_access_discipline(judge, event_id, first, test_db))
+            self.assertTrue(main.judge_can_access_discipline(judge, event_id, second, test_db))
+            self.assertEqual(test_db.query(main.DisciplineResult).one().points, "95")
+        main.remove_test_event_judge_assignment(event_id, main.JudgeAssignmentRemovalData(judge_email=judge.email, discipline_id=second), self.owner)
+        self.assertEqual(main.get_organizer_test_event(event_id, self.owner, self.db)["judge_assignments"], [])
+        with self.isolated.connect() as c:
+            self.assertEqual(c.execute(select(self.metadata.tables["discipline_results"].c.points)).scalar_one(), "95")
+            self.assertEqual(c.execute(select(self.metadata.tables["competition_participants"].c.user_email)).scalars().all(), ["shooter@example.test"])
+        self.assertEqual(self.db.query(main.JudgeInvitation).one().judge_email, judge.email)
+        self.assertEqual(self.db.query(main.CompetitionParticipant).one().user_email, judge.email)
+
+    def test_remove_test_head_judge_checks_expiry_and_revokes_assignment(self):
+        judge = User(email="head@example.test", first_name="Adam", last_name="Nowak", role="judge", is_active=1)
+        self.db.add(judge)
+        self.db.commit()
+        event_id = main.create_isolated_test_event(self.data(), None, self.owner, self.db)["competition_id"]
+        main.invite_test_event_judge(event_id, main.JudgeInvitationData(judge_email=judge.email, is_head_judge=True), self.owner, self.db)
+        data = main.JudgeAssignmentRemovalData(judge_email=judge.email)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["test_event_lifetimes"].update().values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        with self.assertRaises(HTTPException) as expired:
+            main.remove_test_event_judge_assignment(event_id, data, self.owner)
+        self.assertEqual(expired.exception.status_code, 404)
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["test_event_lifetimes"].update().values(expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+        main.remove_test_event_judge_assignment(event_id, data, self.owner)
+        detail = main.get_organizer_test_event(event_id, self.owner, self.db)
+        self.assertEqual(detail["head_judge_name"], "")
+        self.assertEqual(detail["judges"], [])
+
     def test_judge_uses_real_account_and_assignment_stays_in_test_database(self):
         judge = User(email="judge@example.test", first_name="Anna", last_name="Nowak", role="judge", is_active=1)
         self.db.add(judge)

@@ -50,6 +50,18 @@ class CompetitionParticipationTests(unittest.TestCase):
     def entry(self, user=None, competition_id=1):
         return main.get_my_competition_entry(competition_id, user=user or self.user, db=self.db)
 
+    def test_remove_judge_assignment_in_normal_competition(self):
+        judge_email = "judge@example.test"
+        self.db.add(CompetitionParticipant(id=4, competition_id=1, user_email=judge_email, entry_type="judge"))
+        self.db.add(main.JudgeInvitation(competition_id=1, judge_email=judge_email, discipline_id=1))
+        self.db.add(ParticipantDiscipline(participant_id=4, discipline_id=1, ammo_type="judge"))
+        self.db.commit()
+        owner = User(email="organizer@example.test", role="organizer")
+        main.remove_judge_assignment(1, main.JudgeAssignmentRemovalData(judge_email=judge_email, discipline_id=1), owner, self.db)
+        self.assertEqual(self.db.query(main.JudgeInvitation).count(), 0)
+        self.assertIsNone(self.db.get(CompetitionParticipant, 4))
+        self.assertEqual(self.db.query(CompetitionParticipant).count(), 3)
+
     def test_only_current_users_registered_disciplines_are_returned(self):
         self.assertEqual(self.entry()["discipline_ids"], [1])
         self.assertEqual(self.entry(competition_id=2)["discipline_ids"], [3])

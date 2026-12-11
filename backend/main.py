@@ -16033,24 +16033,28 @@ def remove_judge_assignment(
     user: User = Depends(get_current_organizer),
     db=Depends(get_db),
 ):
-    competition = (
-        db.query(Competition)
-        .filter(Competition.id == competition_id)
-        .first()
-    )
-
+    competition = db.query(Competition).filter(Competition.id == competition_id).first()
     if not competition:
-        raise HTTPException(
-            status_code=404,
-            detail="Zawody nie istnieją"
-        )
-
+        raise HTTPException(status_code=404, detail="Zawody nie istnieją")
     if competition.created_by != user.email and not has_role(user, "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail="Brak dostępu"
-        )
+        raise HTTPException(status_code=403, detail="Brak dostępu")
+    result = remove_event_judge_assignment(competition, data, db)
+    db.commit()
+    return result
 
+
+@app.post("/test-events/{competition_id}/judge-invitations/remove")
+def remove_test_event_judge_assignment(
+    competition_id: int,
+    data: JudgeAssignmentRemovalData,
+    user: User = Depends(get_current_organizer),
+):
+    with Session(isolated_test_engine()) as test_db, test_db.begin():
+        competition = locked_owned_test_event(test_db, competition_id, user)
+        return remove_event_judge_assignment(competition, data, test_db, is_test=True)
+
+
+def remove_event_judge_assignment(competition, data, db, is_test=False):
     participant = (
         db.query(CompetitionParticipant)
         .filter(
@@ -16118,9 +16122,14 @@ def remove_judge_assignment(
         participant.is_head_judge = 0
 
     if not remaining_assignments:
-        delete_participant_with_dependencies(participant, db)
+        if is_test:
+            db.query(ParticipantDiscipline).filter(ParticipantDiscipline.participant_id == participant.id).delete(synchronize_session=False)
+            db.query(DisciplineResult).filter(DisciplineResult.participant_id == participant.id).delete(synchronize_session=False)
+            db.delete(participant)
+        else:
+            delete_participant_with_dependencies(participant, db)
 
-    db.commit()
+    db.flush()
 
     return {
         "message": "Przypisanie sędziego usunięte"

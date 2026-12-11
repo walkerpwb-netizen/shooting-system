@@ -855,7 +855,7 @@ function OrganizerCompetitionContent() {
       setMessage("");
 
       const response = await authFetch(
-        apiUrl(`/competitions/${competition.id}/judge-invitations/remove`),
+        apiUrl(`${testMode ? "/test-events" : "/competitions"}/${competition.id}/judge-invitations/remove`),
         {
           method: "POST",
           headers: {
@@ -1367,14 +1367,14 @@ function OrganizerCompetitionContent() {
                           </p>
                         </div>
 
-                        {!testMode && <button
+                        <button
                           type="button"
                           onClick={() => removeJudgeAssignment(assignment)}
                           className="bg-red-700 hover:bg-red-600 text-white w-8 h-8 rounded-full font-black leading-none transition"
                           aria-label="Usuń przypisanie sędziego"
                         >
                           ×
-                        </button>}
+                        </button>
                       </div>
                     ))}
                   </div>
