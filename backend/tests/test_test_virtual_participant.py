@@ -104,6 +104,56 @@ class VirtualParticipantTests(unittest.TestCase):
         with self.isolated.connect() as c:
             self.assertEqual(c.execute(select(self.metadata.tables["competition_participants"])).all(), [])
 
+    def test_manual_entry_for_published_event_only_on_event_day_in_both_databases(self):
+        today = datetime.now(main.APP_TIMEZONE).date()
+        data = main.ManualParticipantData(first_name="Jan", last_name="Testowy", birth_date="1990-01-01",
+            license_number="Brak", club="Brak", disciplines=[main.JoinDisciplineData(discipline_id=1, ammo_type="own", division="Production", power_factor="minor")])
+        with sessionmaker(bind=self.primary)() as primary_db:
+            real = primary_db.get(Competition, 1)
+            real.status, real.date = "published", today.isoformat()
+            primary_db.add(main.Discipline(id=1, competition_id=1, name="IPSC", scoring_type="points", discipline_type="ipsc-pistol", shots_count=10))
+            primary_db.commit()
+            with self.isolated.begin() as c:
+                c.execute(self.metadata.tables["competitions"].update().values(date=today.isoformat(), status="published"))
+            with patch.object(main, "auto_complete_started_competitions"):
+                self.assertTrue(main.get_organizer_competition(1, self.owner, primary_db)["manual_participant_allowed"])
+                self.assertTrue(main.get_organizer_test_event(1, self.owner, primary_db)["manual_participant_allowed"])
+                real_result = main.organizer_add_manual_participant(1, data, self.owner, primary_db)
+                test_result = main.add_manual_test_participant(1, data, self.owner, primary_db)
+            for result in (real_result, test_result):
+                self.assertTrue(result["participant"]["paid"] and result["participant"]["checked_in"])
+            self.assertEqual(primary_db.query(main.CompetitionParticipant).count(), 1)
+            with self.isolated.connect() as c:
+                self.assertEqual(len(c.execute(select(self.metadata.tables["competition_participants"])).all()), 1)
+            for offset in (-1, 1):
+                date_value = (today + timedelta(days=offset)).isoformat()
+                real.date = date_value
+                primary_db.commit()
+                with self.isolated.begin() as c:
+                    c.execute(self.metadata.tables["competitions"].update().values(date=date_value))
+                with patch.object(main, "auto_complete_started_competitions"):
+                    self.assertFalse(main.get_organizer_competition(1, self.owner, primary_db)["manual_participant_allowed"])
+                    self.assertFalse(main.get_organizer_test_event(1, self.owner, primary_db)["manual_participant_allowed"])
+                    with self.assertRaises(HTTPException):
+                        main.organizer_add_manual_participant(1, data, self.owner, primary_db)
+                    with self.assertRaises(HTTPException):
+                        main.add_manual_test_participant(1, data, self.owner, primary_db)
+            for status in ("draft", "completed", "cancelled"):
+                real.status, real.date = status, today.isoformat()
+                self.assertFalse(main.can_add_manual_participant(real))
+            real.status, real.date = "started", (today - timedelta(days=1)).isoformat()
+            self.assertTrue(main.can_add_manual_participant(real))
+
+    def test_published_manual_entry_uses_polish_calendar_day(self):
+        competition = Competition(date="2026-12-12", status="published", event_type="competition")
+        before_midnight = datetime(2026, 12, 11, 22, 59, tzinfo=timezone.utc).astimezone(main.APP_TIMEZONE)
+        after_midnight = datetime(2026, 12, 11, 23, 0, tzinfo=timezone.utc).astimezone(main.APP_TIMEZONE)
+        with patch.object(main, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = before_midnight
+            self.assertFalse(main.can_add_manual_participant(competition))
+            clock.now.return_value = after_midnight
+            self.assertTrue(main.can_add_manual_participant(competition))
+
     def test_manual_entry_checks_owner_status_expiry_and_limits(self):
         data = main.ManualParticipantData(first_name="Jan", last_name="Testowy", birth_date="1990-01-01",
             license_number="Brak", club="Brak", disciplines=[main.JoinDisciplineData(discipline_id=1, ammo_type="own", division="Production", power_factor="minor")])

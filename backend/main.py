@@ -13596,6 +13596,7 @@ def organizer_competition_detail_row(competition: Competition, db, user_db=None)
         "shooters_count": len(participants),
         "judges_count": len(judges),
         "head_judge_name": competition_head_judge_name(competition, db, user_db),
+        "manual_participant_allowed": can_add_manual_participant(competition),
         "status": competition.status,
         "disciplines_count": len(disciplines),
         "missing_judge_disciplines": missing_judge_disciplines,
@@ -15099,11 +15100,21 @@ def add_manual_test_participant(
         return add_manual_participant_to_competition(competition, data, test_db, db)
 
 
+def can_add_manual_participant(competition):
+    if is_training_event(competition):
+        return False
+    if competition.status == "started":
+        return True
+    competition_date = parse_competition_date(competition.date or "")
+    return bool(competition.status == "published" and competition_date
+                and competition_date.date() == datetime.now(APP_TIMEZONE).date())
+
+
 def add_manual_participant_to_competition(competition, data, db, catalog_db):
-    if competition.status != "started":
+    if not can_add_manual_participant(competition):
         raise HTTPException(
             status_code=400,
-            detail="Ręczne dodawanie zawodnika jest dostępne tylko w trakcie zawodów"
+            detail="Ręczne dodawanie jest dostępne w trakcie zawodów lub w dniu opublikowanych zawodów"
         )
 
     first_name = (data.first_name or "").strip()

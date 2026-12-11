@@ -43,6 +43,7 @@ type Competition = {
   participant_limit: number | null;
   requires_licensed_judge: boolean;
   status: string;
+  manual_participant_allowed: boolean;
   disciplines_count: number;
   missing_judge_disciplines: string[];
   disciplines: {
@@ -321,6 +322,12 @@ function OrganizerCompetitionContent() {
 
     return () => window.clearTimeout(loadTimer);
   }, [fetchOrganizerCompetition, router]);
+
+  useEffect(() => {
+    if (competition?.status !== "published") return;
+    const timer = window.setInterval(() => { void fetchOrganizerCompetition(); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [competition?.status, fetchOrganizerCompetition]);
 
   const headJudgeAssigned = useMemo(() => {
     if (!competition) {
@@ -1848,7 +1855,7 @@ function OrganizerCompetitionContent() {
                   </div>
                 )}
 
-                {!isTraining && competition.status === "started" && (
+                {!isTraining && competition.manual_participant_allowed && (
                   <div className="mb-4">
                     <button
                       type="button"
