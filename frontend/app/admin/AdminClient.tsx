@@ -3378,7 +3378,7 @@ export default function AdminClient({
 
   return (
     <main className="min-h-screen px-6 py-6">
-      {pzssDialogCompetition && <PzssOfficialsDialog competitionName={pzssDialogCompetition.name} error={message} busy={competitionPzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => downloadCompetitionPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}
+      {pzssDialogCompetition && <PzssOfficialsDialog competitionId={pzssDialogCompetition.id} competitionName={pzssDialogCompetition.name} error={message} busy={competitionPzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => downloadCompetitionPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}
       <div className="w-full">
         {message && (
           <p className="bg-zinc-900 border border-zinc-800 text-white rounded-xl p-4 mb-6">

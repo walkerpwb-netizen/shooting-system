@@ -318,11 +318,12 @@ app.add_middleware(
 class PzssCommuniqueOfficials(BaseModel):
     technical_delegate: str = Field(min_length=1, max_length=80)
     rts_chair: str = Field(min_length=1, max_length=80)
+    head_judge: str = Field(min_length=1, max_length=80)
 
     def cleaned_names(self):
-        names = (self.technical_delegate.strip(), self.rts_chair.strip())
+        names = (self.technical_delegate.strip(), self.rts_chair.strip(), self.head_judge.strip())
         if not all(names) or any("\n" in name or "\r" in name for name in names):
-            raise HTTPException(status_code=422, detail="Uzupełnij imiona i nazwiska obu osób funkcyjnych")
+            raise HTTPException(status_code=422, detail="Uzupełnij dane wszystkich osób funkcyjnych albo wpisz Brak")
         return names
 
 
@@ -2142,6 +2143,7 @@ def build_test_results_template_pdf(
     technical_delegate: str = "",
     rts_chair: str = "",
     user_db=None,
+    head_judge: Optional[str] = None,
 ) -> bytes:
     page_width = 1240
     page_height = 1754
@@ -2529,9 +2531,11 @@ def build_test_results_template_pdf(
             table_width,
             14,
         )
+    assigned_head_judge = competition_head_judge_name(competition, db, user_db)
+    displayed_head_judge = assigned_head_judge if head_judge is None else head_judge
     signature_rows = [
         ("Delegat techniczny PZSS", technical_delegate),
-        ("Sędzia Główny Zawodów", competition_head_judge_name(competition, db, user_db)),
+        ("Sędzia Główny Zawodów", displayed_head_judge),
         ("Przewodniczący Komisji RTS", rts_chair),
     ]
     signature_y = 970
@@ -2566,17 +2570,22 @@ def build_test_results_template_pdf(
     staff_rows = []
     for judge in judges:
         data = public_participant(judge, db, include_private=True, user_db=user_db)
+        judge_name = participant_result_display_name(data)
+        display_name = displayed_head_judge if judge.is_head_judge and head_judge is not None else judge_name
+        license_number = data.get("judge_license_number") or data.get("license_number") or ""
         staff_rows.append([
             "Sędzia Główny Zawodów" if judge.is_head_judge else "Sędzia",
-            participant_result_display_name(data),
-            data.get("judge_license_number") or data.get("license_number") or "",
+            display_name,
+            license_number if display_name == judge_name else "",
         ])
     if not staff_rows:
         staff_rows = [
-            ["Sędzia Główny Zawodów", competition_head_judge_name(competition, db, user_db) or "................................", ""],
+            ["Sędzia Główny Zawodów", displayed_head_judge or "................................", ""],
             ["Przewodniczący Komisji RTS", "................................", ""],
             ["Kierownik biura zawodów", "................................", ""],
         ]
+    elif head_judge is not None and not any(judge.is_head_judge for judge in judges):
+        staff_rows.insert(0, ["Sędzia Główny Zawodów", displayed_head_judge, ""])
     draw_table(
         draw,
         margin,
@@ -2664,7 +2673,7 @@ def build_test_results_template_pdf(
     return output.getvalue()
 
 
-def build_pzss_communiques_pdf(competition: Competition, db, technical_delegate: str, rts_chair: str) -> bytes:
+def build_pzss_communiques_pdf(competition: Competition, db, technical_delegate: str, rts_chair: str, head_judge: str) -> bytes:
     return build_test_results_template_pdf(
         competition,
         db,
@@ -2672,6 +2681,7 @@ def build_pzss_communiques_pdf(competition: Competition, db, technical_delegate:
         test_mode=False,
         technical_delegate=technical_delegate,
         rts_chair=rts_chair,
+        head_judge=head_judge,
     )
 
 
@@ -13585,6 +13595,7 @@ def organizer_competition_detail_row(competition: Competition, db, user_db=None)
         **competition_club_discount_payload(competition),
         "shooters_count": len(participants),
         "judges_count": len(judges),
+        "head_judge_name": competition_head_judge_name(competition, db, user_db),
         "status": competition.status,
         "disciplines_count": len(disciplines),
         "missing_judge_disciplines": missing_judge_disciplines,
@@ -13873,9 +13884,10 @@ def generate_test_event_pzss_pdf(competition_id: int, officials: PzssCommuniqueO
         saved = test_db.get(PzssCommunique, competition.id)
         if saved and saved.pdf.endswith(TEST_PZSS_CURRENT_FORMAT_MARKER):
             return pzss_pdf_response(competition, saved.pdf)
-        technical_delegate, rts_chair = officials.cleaned_names()
+        technical_delegate, rts_chair, head_judge = officials.cleaned_names()
         pdf = build_test_results_template_pdf(competition, test_db, pzss_license_only=True, test_mode=False,
-                                              technical_delegate=technical_delegate, rts_chair=rts_chair, user_db=db) + TEST_PZSS_CURRENT_FORMAT_MARKER
+                                              technical_delegate=technical_delegate, rts_chair=rts_chair,
+                                              head_judge=head_judge, user_db=db) + TEST_PZSS_CURRENT_FORMAT_MARKER
         if saved:
             saved.pdf = pdf
         else:

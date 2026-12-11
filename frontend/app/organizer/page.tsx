@@ -4117,7 +4117,7 @@ function OrganizerContent() {
 
       </div>
 
-      {pzssDialogCompetition && <PzssOfficialsDialog competitionName={pzssDialogCompetition.name} error={message} busy={pzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => handleDownloadPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}
+      {pzssDialogCompetition && <PzssOfficialsDialog competitionId={pzssDialogCompetition.id} isTest={Boolean(pzssDialogCompetition.is_test)} competitionName={pzssDialogCompetition.name} error={message} busy={pzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => handleDownloadPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}
 
       {cancelDialogCompetition && (
         <div

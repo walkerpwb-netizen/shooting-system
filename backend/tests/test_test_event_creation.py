@@ -327,7 +327,17 @@ class TestEventCreationTests(unittest.TestCase):
         self.assertEqual(sheet.title, "Pistolet")
         self.assertEqual(sheet["F2"].value, 95)
         self.assertRegex(sheet["E2"].value, r"^TEST-[0-9A-F]{7}$")
-        officials = main.PzssCommuniqueOfficials(technical_delegate="Jan Nowak", rts_chair="Anna Kowalska")
+        officials = main.PzssCommuniqueOfficials(technical_delegate="Jan Nowak", rts_chair="Anna Kowalska", head_judge="Zmieniony Sędzia")
+        self.db.add_all([
+            User(email="testjudge@example.test", first_name="Maria", last_name="Testowa", role="judge"),
+            User(email="realjudge@example.test", first_name="Adam", last_name="Rzeczywisty", role="judge"),
+            main.CompetitionParticipant(competition_id=1, user_email="realjudge@example.test", entry_type="judge", is_head_judge=1),
+        ])
+        self.db.commit()
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["competition_participants"].insert().values(
+                competition_id=event_id, user_email="testjudge@example.test", entry_type="judge", is_head_judge=1))
+        self.assertEqual(main.get_organizer_test_event(event_id, self.owner, self.db)["head_judge_name"], "Testowa Maria")
         with self.isolated.begin() as c:
             c.execute(self.metadata.tables["pzss_communiques"].insert().values(competition_id=event_id, pdf=b"%PDF-old-format"))
         with self.assertRaises(HTTPException) as obsolete:
@@ -344,6 +354,8 @@ class TestEventCreationTests(unittest.TestCase):
             self.assertFalse(build.call_args.kwargs["test_mode"])
             self.assertTrue(build.call_args.kwargs["pzss_license_only"])
         self.assertIn(sheet["E2"].value, drawn_text)
+        self.assertGreaterEqual(drawn_text.count("Zmieniony Sędzia"), 2)
+        self.assertNotIn("Testowa Maria", drawn_text)
         self.assertTrue(report.body.startswith(b"%PDF"))
         self.assertEqual(main.get_test_event_pzss_pdf(event_id, self.owner).body, report.body)
         self.assertEqual(self.db.query(main.PzssCommunique).count(), 0)
