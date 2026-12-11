@@ -124,6 +124,25 @@ class VirtualParticipantTests(unittest.TestCase):
                 main.add_manual_test_participant(1, data, self.owner, primary_db)
             self.assertEqual(expired.exception.status_code, 404)
 
+    def test_random_ammo_and_fee_in_published_and_started_events(self):
+        with self.isolated.begin() as c:
+            c.execute(self.metadata.tables["disciplines"].update().values(ammo_price="2.00"))
+        for status, ammo_choice, expected_ammo, expected_fee in (
+            ("published", 0, "own", "50.00"), ("started", 1, "club", "70.00")
+        ):
+            with self.isolated.begin() as c:
+                c.execute(self.metadata.tables["competitions"].update().values(status=status))
+            with patch.object(main.secrets, "randbelow", side_effect=[1, ammo_choice]):
+                result = main.generate_test_participant(1, self.owner)
+            with self.isolated.connect() as c:
+                participant = c.execute(select(self.metadata.tables["competition_participants"]).where(
+                    self.metadata.tables["competition_participants"].c.id == result["participant_id"])).mappings().one()
+                entry = c.execute(select(self.metadata.tables["participant_disciplines"]).where(
+                    self.metadata.tables["participant_disciplines"].c.participant_id == result["participant_id"])).mappings().one()
+                self.assertEqual((entry["ammo_type"], participant["total_fee"]), (expected_ammo, expected_fee))
+        with self.primary.connect() as c:
+            self.assertEqual(c.execute(select(main.CompetitionParticipant.__table__)).all(), [])
+
     def test_generated_license_numbers_use_random_identifiers(self):
         identifiers = [UUID("12345678-0000-4000-8000-000000000000"), UUID("abcdef01-0000-4000-8000-000000000000")]
         with patch.object(main, "uuid4", side_effect=identifiers):

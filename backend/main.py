@@ -15046,21 +15046,23 @@ def generate_test_participant(
         )
         db.add(participant)
         db.flush()
+        selections = []
         for discipline in selected:
             discipline_type = normalize_discipline_type(discipline.discipline_type or "")
             divisions = DYNAMIC_DISCIPLINE_DIVISIONS.get(discipline_type, [])
             selection = JoinDisciplineData(
-                discipline_id=discipline.id, ammo_type="own",
+                discipline_id=discipline.id, ammo_type=("own", "club")[secrets.randbelow(2)],
                 division=discipline.fixed_division or (secrets.choice(divisions) if divisions else ""),
                 power_factor=discipline.fixed_power_factor or "minor",
             )
+            selections.append(selection)
             division, power_factor = normalize_participant_dynamic_fields(selection, discipline)
             entry = ParticipantDiscipline(participant_id=participant.id, discipline_id=discipline.id,
-                                          ammo_type="own", division=division, power_factor=power_factor)
+                                          ammo_type=selection.ammo_type, division=division, power_factor=power_factor)
             assign_squad_group(entry, db)
             db.add(entry)
             db.flush()
-        participant.total_fee = calculate_total_fee_from_selection(competition, [JoinDisciplineData(discipline_id=item.id, ammo_type="own") for item in selected], {item.id: item for item in disciplines}, participant.club or "", None)
+        participant.total_fee = calculate_total_fee_from_selection(competition, selections, {item.id: item for item in disciplines}, participant.club or "", None)
         return {"participant_id": participant.id, "name": f"{participant.first_name} {participant.last_name}",
                 "discipline_ids": [discipline.id for discipline in selected]}
 
