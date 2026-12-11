@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from PIL import Image, ImageOps, ImageDraw, ImageFont, UnidentifiedImageError
@@ -5891,30 +5891,32 @@ def judge_can_access_discipline(
     return bool(assignment)
 
 
-def discipline_shooters_count(competition_id: int, discipline_id: int, db):
-    participant_ids = [
-        participant.id
-        for participant in (
-            db.query(CompetitionParticipant)
-            .filter(
-                CompetitionParticipant.competition_id == competition_id,
-                CompetitionParticipant.entry_type == "shooter",
-            )
-            .all()
+def discipline_judging_counts(competition_id: int, discipline_ids: list[int], db):
+    """Count registered shooters and those with a saved nonempty result per discipline."""
+    if not discipline_ids:
+        return {}
+    rows = (
+        db.query(
+            ParticipantDiscipline.discipline_id,
+            func.count(func.distinct(CompetitionParticipant.id)),
+            func.count(func.distinct(DisciplineResult.participant_id)),
         )
-    ]
-
-    if not participant_ids:
-        return 0
-
-    return (
-        db.query(ParticipantDiscipline)
+        .join(CompetitionParticipant, CompetitionParticipant.id == ParticipantDiscipline.participant_id)
+        .outerjoin(DisciplineResult, and_(
+            DisciplineResult.competition_id == competition_id,
+            DisciplineResult.discipline_id == ParticipantDiscipline.discipline_id,
+            DisciplineResult.participant_id == CompetitionParticipant.id,
+            func.trim(DisciplineResult.points) != "",
+        ))
         .filter(
-            ParticipantDiscipline.discipline_id == discipline_id,
-            ParticipantDiscipline.participant_id.in_(participant_ids),
+            CompetitionParticipant.competition_id == competition_id,
+            CompetitionParticipant.entry_type == "shooter",
+            ParticipantDiscipline.discipline_id.in_(discipline_ids),
         )
-        .count()
+        .group_by(ParticipantDiscipline.discipline_id)
+        .all()
     )
+    return {discipline_id: (registered, scored) for discipline_id, registered, scored in rows}
 
 
 def normalize_search_text(value: str):
@@ -16243,6 +16245,9 @@ def judge_competitions_for_user(user, db):
                 if discipline.id in assigned_discipline_ids
             ]
 
+        judging_counts = discipline_judging_counts(
+            competition.id, [discipline.id for discipline in visible_disciplines], db
+        )
         result.append({
             "id": competition.id,
             "name": competition.name,
@@ -16277,11 +16282,8 @@ def judge_competitions_for_user(user, db):
                     "fixed_division": getattr(discipline, "fixed_division", "") or "",
                     "one_hand_bonus_enabled": bool(getattr(discipline, "one_hand_bonus_enabled", 0)),
                     "display_order": int(getattr(discipline, "display_order", 0) or 0),
-                    "shooters_count": discipline_shooters_count(
-                        competition.id,
-                        discipline.id,
-                        db,
-                    ),
+                    "shooters_count": judging_counts.get(discipline.id, (0, 0))[0],
+                    "scored_shooters_count": judging_counts.get(discipline.id, (0, 0))[1],
                 }
                 for discipline in visible_disciplines
             ],

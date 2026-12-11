@@ -325,12 +325,17 @@ class TestEventCreationTests(unittest.TestCase):
         self.assertEqual(main.get_judge_test_events(User(email="other@example.test", role="judge")), [])
         shooters = main.get_test_event_judge_shooters(event_id, discipline_id, judge, self.db)
         self.assertEqual(shooters["shooters"][0]["participant_id"], virtual["participant_id"])
+        counts = main.get_judge_test_events(judge)[0]["disciplines"][0]
+        self.assertEqual((counts["scored_shooters_count"], counts["shooters_count"]), (0, 1))
         score = main.JudgeResultData(participant_id=virtual["participant_id"], points="95")
         with self.assertRaises(HTTPException) as denied:
             main.save_test_event_judge_result(event_id, discipline_id, score, User(email="other@example.test", role="judge"))
         self.assertEqual(denied.exception.status_code, 403)
         saved = main.save_test_event_judge_result(event_id, discipline_id, score, judge)
         self.assertEqual(saved["points"], "95")
+        counts = main.get_judge_test_events(judge)[0]["disciplines"][0]
+        self.assertEqual((counts["scored_shooters_count"], counts["shooters_count"]), (1, 1))
+        self.assertEqual(main.judge_competitions_for_user(judge, self.db), [])
         with self.isolated.connect() as c:
             self.assertEqual(c.execute(select(self.metadata.tables["discipline_results"].c.points)).scalar_one(), "95")
         self.assertEqual(self.db.query(main.DisciplineResult).count(), 0)

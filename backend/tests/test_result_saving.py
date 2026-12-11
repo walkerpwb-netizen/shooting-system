@@ -59,6 +59,29 @@ class ResultSavingTests(unittest.TestCase):
         values.update(changes)
         return save_discipline_result(self.db, **values)
 
+    def test_judge_counts_registered_shooters_with_saved_results(self):
+        self.db.add_all([
+            CompetitionParticipant(id=2, competition_id=1, user_email="second@example.test", entry_type="shooter", checked_in=0, paid=0),
+            CompetitionParticipant(id=3, competition_id=1, user_email="third@example.test", entry_type="shooter"),
+            CompetitionParticipant(id=4, competition_id=1, user_email="judge@example.test", entry_type="judge"),
+            ParticipantDiscipline(participant_id=2, discipline_id=1, ammo_type="own"),
+            ParticipantDiscipline(participant_id=3, discipline_id=1, ammo_type="own"),
+            ParticipantDiscipline(participant_id=4, discipline_id=1, ammo_type="judge"),
+            ParticipantDiscipline(participant_id=1, discipline_id=1, ammo_type="own"),
+            main.JudgeInvitation(competition_id=1, judge_email="judge@example.test", discipline_id=1),
+            DisciplineResult(competition_id=1, discipline_id=1, participant_id=2, judge_email="judge@example.test", points="0"),
+            DisciplineResult(competition_id=1, discipline_id=1, participant_id=3, judge_email="judge@example.test", points="  "),
+        ])
+        self.db.commit()
+        judge = User(email="judge@example.test", role="judge")
+        with patch.object(main, "auto_complete_started_competitions"):
+            discipline = main.get_judge_competitions(judge, self.db)[0]["disciplines"][0]
+        self.assertEqual((discipline["scored_shooters_count"], discipline["shooters_count"]), (1, 3))
+        self.save(points="77")
+        self.db.commit()
+        discipline = main.judge_competitions_for_user(judge, self.db)[0]["disciplines"][0]
+        self.assertEqual((discipline["scored_shooters_count"], discipline["shooters_count"]), (2, 3))
+
     def test_finish_check_counts_shooters_with_incomplete_results_once(self):
         self.db.add_all([
             Discipline(id=2, competition_id=1, name="Druga", scoring_type="points", shots_count=10),

@@ -30,6 +30,7 @@ type JudgeDiscipline = {
   ammo_price: string;
   entry_fee: string;
   shooters_count: number;
+  scored_shooters_count: number;
 };
 
 function JudgeCompetitionContent() {
@@ -140,8 +141,12 @@ function JudgeCompetitionContent() {
                       {discipline.name}
                     </h3>
 
-                    <span className="bg-zinc-800 text-gray-300 px-3 py-1 rounded-full text-sm font-semibold">
-                      {discipline.shooters_count}
+                    <span
+                      className="bg-zinc-800 text-gray-300 px-3 py-1 rounded-full text-sm font-semibold"
+                      aria-label={`${discipline.scored_shooters_count} zawodników z wynikiem z ${discipline.shooters_count} zapisanych`}
+                      title="Zawodnicy z zapisanym wynikiem / zapisani"
+                    >
+                      {discipline.scored_shooters_count}/{discipline.shooters_count}
                     </span>
                   </div>
 
