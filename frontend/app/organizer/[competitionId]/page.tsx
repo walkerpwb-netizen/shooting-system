@@ -1294,12 +1294,12 @@ function OrganizerCompetitionContent() {
                         <p className="font-bold">
                           {discipline.name}
                         </p>
-                        {!testMode && <Link
-                          href={`/judge/${competition.id}/${discipline.id}?test=organizer`}
+                        <Link
+                          href={`/judge/${competition.id}/${discipline.id}?test=organizer${testMode ? "&event=test" : ""}`}
                           className="inline-flex shrink-0 items-center justify-center rounded-lg bg-green-700 px-3 py-2 text-sm font-bold text-white transition hover:bg-green-600"
                         >
                           Testuj sędziowanie
-                        </Link>}
+                        </Link>
                       </div>
                       <DisciplineDescription description={discipline.description} />
                       <p className="text-gray-700 text-sm mt-2">

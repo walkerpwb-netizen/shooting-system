@@ -168,6 +168,7 @@ type OrganizerPreviewParticipant = {
 };
 
 type OrganizerPreviewCompetition = {
+  expires_at?: string;
   id: number;
   name: string;
   date: string;
@@ -565,6 +566,7 @@ function buildOrganizerPreviewCompetitions(data: OrganizerPreviewCompetition): J
   return [{
     id: data.id,
     name: data.name,
+    expires_at: data.expires_at,
     date: data.date,
     location: data.location,
     status: "started",
@@ -1559,7 +1561,8 @@ export default function JudgeDisciplinePage() {
   const competitionId = Number(params.competitionId);
   const disciplineId = Number(params.disciplineId);
   const organizerTestMode = searchParams.get("test") === organizerJudgingTestQueryValue;
-  const isolatedTestMode = searchParams.get("test") === "1";
+  const isolatedTestMode = searchParams.get("test") === "1"
+    || (organizerTestMode && searchParams.get("event") === "test");
 
   const [competitions, setCompetitions] = useState<JudgeCompetition[]>([]);
   const [shooters, setShooters] = useState<Shooter[]>([]);
@@ -1624,7 +1627,7 @@ export default function JudgeDisciplinePage() {
       try {
         if (organizerTestMode) {
           const competitionResponse = await authFetch(
-            apiUrl(`/organizer/competitions/${competitionId}`),
+            apiUrl(isolatedTestMode ? `/test-events/${competitionId}` : `/organizer/competitions/${competitionId}`),
             {
               headers: {
                 Authorization: `Bearer ${token}`,
@@ -1900,7 +1903,7 @@ export default function JudgeDisciplinePage() {
 
   const resultsEnabled = organizerTestMode || competition?.status === "started";
   const backHref = organizerTestMode
-    ? `/organizer/${competitionId}`
+    ? `/organizer/${competitionId}${isolatedTestMode ? "?test=1" : ""}`
     : `/judge/${competitionId}${isolatedTestMode ? "?test=1" : ""}`;
 
   function toggleSort(field: SortField) {
