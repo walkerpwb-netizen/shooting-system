@@ -65,14 +65,6 @@ type UserProfile = {
   profile_complete: boolean;
 };
 
-type ProfileSettings = {
-  label_color: string;
-  value_color: string;
-  label_font_size: string;
-  value_font_size: string;
-  row_gap: string;
-};
-
 type LicenseQrProfileData = {
   firstName: string;
   lastName: string;
@@ -283,21 +275,6 @@ function fieldClassNameFor(tone: FieldTone = "neutral") {
 }
 const profileLabelClassName = "ui-profile-label font-medium text-red-400";
 const profileValueClassName = "ui-profile-value mt-3 min-h-6 font-semibold text-red-50";
-const defaultProfileSettings: ProfileSettings = {
-  label_color: "#f87171",
-  value_color: "#f9fafb",
-  label_font_size: "1.125rem",
-  value_font_size: "1.25rem",
-  row_gap: "2rem",
-};
-const profileCssVariableNames: Record<keyof ProfileSettings, string> = {
-  label_color: "--ss-profile-label-color",
-  value_color: "--ss-profile-value-color",
-  label_font_size: "--ss-profile-label-font-size",
-  value_font_size: "--ss-profile-value-font-size",
-  row_gap: "--ss-profile-row-gap",
-};
-
 function RequiredLabel({ children }: { children: ReactNode }) {
   return (
     <span className="mb-2 block text-sm font-semibold text-red-700 dark:text-red-300">
@@ -420,15 +397,6 @@ function ClubProfileCard({ profile }: { profile: UserProfile }) {
       </div>
     </section>
   );
-}
-
-function applyProfileSettings(settings: ProfileSettings) {
-  Object.entries(profileCssVariableNames).forEach(([key, variableName]) => {
-    document.documentElement.style.setProperty(
-      variableName,
-      settings[key as keyof ProfileSettings]
-    );
-  });
 }
 
 function normalizeBirthDateInput(value: string) {
@@ -672,19 +640,13 @@ export default function ProfilePage() {
 
     async function loadProfile() {
       try {
-        const [profileResponse, profileSettingsResponse, verifiedClubsResponse, catalogResponse] = await Promise.all([
+        const [profileResponse, verifiedClubsResponse, catalogResponse] = await Promise.all([
           fetch(
             apiUrl("/me"),
             {
               headers: {
                 Authorization: `Bearer ${token}`,
               },
-            }
-          ),
-          fetch(
-            apiUrl("/settings/profile"),
-            {
-              cache: "no-store",
             }
           ),
           fetch(
@@ -702,9 +664,6 @@ export default function ProfilePage() {
         }
 
         const data = await profileResponse.json();
-        const settingsData = profileSettingsResponse.ok
-          ? await profileSettingsResponse.json()
-          : defaultProfileSettings;
         const verifiedClubsData = verifiedClubsResponse.ok
           ? await verifiedClubsResponse.json()
           : [];
@@ -713,13 +672,6 @@ export default function ProfilePage() {
 
         if (!ignore) {
           setCatalogClubs(catalogData);
-          applyProfileSettings({
-            label_color: settingsData.label_color || defaultProfileSettings.label_color,
-            value_color: settingsData.value_color || defaultProfileSettings.value_color,
-            label_font_size: settingsData.label_font_size || defaultProfileSettings.label_font_size,
-            value_font_size: settingsData.value_font_size || defaultProfileSettings.value_font_size,
-            row_gap: settingsData.row_gap || defaultProfileSettings.row_gap,
-          });
           setVerifiedClubs(verifiedClubsData);
           setProfile(data);
           setFirstName(data.first_name || "");

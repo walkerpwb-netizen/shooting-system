@@ -38,16 +38,6 @@ type ParticipantProfile = {
   achievements: Achievement[];
 };
 
-type ProfileSettings = {
-  label_color: string;
-  value_color: string;
-  label_font_size: string;
-  value_font_size: string;
-  row_gap: string;
-  achievement_icon_size: string;
-  achievement_gap: string;
-};
-
 const profileRoleLabels: Record<string, string> = {
   user: "Użytkownik",
   shooter: "Strzelec",
@@ -58,25 +48,6 @@ const profileRoleLabels: Record<string, string> = {
 
 const profileLabelClassName = "ui-profile-label font-medium text-red-400";
 const profileValueClassName = "ui-profile-value mt-3 min-h-6 font-semibold text-red-50";
-const defaultProfileSettings: ProfileSettings = {
-  label_color: "#f87171",
-  value_color: "#f9fafb",
-  label_font_size: "1.125rem",
-  value_font_size: "1.25rem",
-  row_gap: "2rem",
-  achievement_icon_size: "4rem",
-  achievement_gap: "1.25rem",
-};
-const profileCssVariableNames: Record<keyof ProfileSettings, string> = {
-  label_color: "--ss-profile-label-color",
-  value_color: "--ss-profile-value-color",
-  label_font_size: "--ss-profile-label-font-size",
-  value_font_size: "--ss-profile-value-font-size",
-  row_gap: "--ss-profile-row-gap",
-  achievement_icon_size: "--ss-profile-achievement-icon-size",
-  achievement_gap: "--ss-profile-achievement-gap",
-};
-
 function ProfileField({
   label,
   value,
@@ -133,15 +104,6 @@ function profileApiPath(profileId: string) {
 
   return `/participants/${profileId}/profile`;
 }
-function applyProfileSettings(settings: ProfileSettings) {
-  Object.entries(profileCssVariableNames).forEach(([key, variableName]) => {
-    document.documentElement.style.setProperty(
-      variableName,
-      settings[key as keyof ProfileSettings]
-    );
-  });
-}
-
 export default function ParticipantProfilePage() {
   const params = useParams<{ participantId: string }>();
   const [profile, setProfile] = useState<ParticipantProfile | null>(null);
@@ -154,7 +116,7 @@ export default function ParticipantProfilePage() {
 
     async function loadProfile() {
       try {
-        const [profileResponse, profileSettingsResponse] = await Promise.all([
+        const profileResponse = await (
           fetch(
             apiUrl(profileApiPath(participantId)),
             {
@@ -165,34 +127,15 @@ export default function ParticipantProfilePage() {
                   }
                 : undefined,
             }
-          ),
-          fetch(
-            apiUrl("/settings/profile"),
-            {
-              cache: "no-store",
-            }
-          ),
-        ]);
+          )
+        );
 
         if (!profileResponse.ok) {
           return;
         }
 
         const data = await profileResponse.json();
-        const settingsData = profileSettingsResponse.ok
-          ? await profileSettingsResponse.json()
-          : defaultProfileSettings;
-
         if (!ignore) {
-          applyProfileSettings({
-            label_color: settingsData.label_color || defaultProfileSettings.label_color,
-            value_color: settingsData.value_color || defaultProfileSettings.value_color,
-            label_font_size: settingsData.label_font_size || defaultProfileSettings.label_font_size,
-            value_font_size: settingsData.value_font_size || defaultProfileSettings.value_font_size,
-            row_gap: settingsData.row_gap || defaultProfileSettings.row_gap,
-            achievement_icon_size: settingsData.achievement_icon_size || defaultProfileSettings.achievement_icon_size,
-            achievement_gap: settingsData.achievement_gap || defaultProfileSettings.achievement_gap,
-          });
           setProfile(data);
         }
       } catch (error) {

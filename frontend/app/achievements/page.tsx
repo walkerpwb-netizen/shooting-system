@@ -16,11 +16,6 @@ type AchievementsResponse = {
   premium_disabled?: boolean;
 };
 
-type ProfileSettings = {
-  achievement_icon_size?: string;
-  achievement_gap?: string;
-};
-
 export default function AchievementsPage() {
   const router = useRouter();
   const [achievements, setAchievements] = useState<Achievement[]>([]);
@@ -43,17 +38,12 @@ export default function AchievementsPage() {
 
     async function loadAchievements() {
       try {
-        const [profileResponse, settingsResponse] = await Promise.all([
-          fetch(apiUrl("/me"), {
+        const profileResponse = await fetch(apiUrl("/me"), {
             headers: {
               Authorization: `Bearer ${token}`,
             },
             cache: "no-store",
-          }),
-          fetch(apiUrl("/settings/profile"), {
-            cache: "no-store",
-          }),
-        ]);
+          });
 
         if (!profileResponse.ok) {
           router.push("/login");
@@ -61,26 +51,8 @@ export default function AchievementsPage() {
         }
 
         const profile: AchievementsResponse = await profileResponse.json();
-        const settings: ProfileSettings = settingsResponse.ok
-          ? await settingsResponse.json()
-          : {};
-
         if (!active) {
           return;
-        }
-
-        if (settings.achievement_icon_size) {
-          document.documentElement.style.setProperty(
-            "--ss-profile-achievement-icon-size",
-            settings.achievement_icon_size
-          );
-        }
-
-        if (settings.achievement_gap) {
-          document.documentElement.style.setProperty(
-            "--ss-profile-achievement-gap",
-            settings.achievement_gap
-          );
         }
 
         if (!isPremiumActive(profile.premium_until, profile.premium_disabled)) {

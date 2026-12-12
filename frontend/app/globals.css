@@ -6,23 +6,23 @@
   --foreground: #171717;
   --font-geist-sans: Arial, Helvetica, sans-serif;
   --font-geist-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --ss-block-padding: 1.5rem;
+  --ss-block-padding: 0.5rem;
   --ss-block-min-height: 0px;
-  --ss-block-radius: 1.5rem;
+  --ss-block-radius: 0.5rem;
   --ss-button-padding-x: 1.25rem;
-  --ss-button-padding-y: 0.75rem;
+  --ss-button-padding-y: 0.45rem;
   --ss-button-min-height: 0px;
   --ss-button-radius: 0.75rem;
   --ss-navbar-padding-x: 1.5rem;
-  --ss-navbar-padding-y: 0.75rem;
+  --ss-navbar-padding-y: 0.45rem;
   --ss-navbar-content-max-width: 100%;
-  --ss-profile-label-color: #f87171;
-  --ss-profile-value-color: #f9fafb;
-  --ss-profile-label-font-size: 1.125rem;
-  --ss-profile-value-font-size: 1.25rem;
-  --ss-profile-row-gap: 2rem;
-  --ss-profile-achievement-icon-size: 4rem;
-  --ss-profile-achievement-gap: 1.25rem;
+  --ss-profile-label-color: #669c35;
+  --ss-profile-value-color: #3a88fe;
+  --ss-profile-label-font-size: 0.9rem;
+  --ss-profile-value-font-size: 1.1rem;
+  --ss-profile-row-gap: 0.8rem;
+  --ss-profile-achievement-icon-size: 2.5rem;
+  --ss-profile-achievement-gap: 0.5rem;
 }
 
 @theme inline {

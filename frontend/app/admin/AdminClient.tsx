@@ -24,6 +24,8 @@ import ExternalVisitsPanel from "./ExternalVisitsPanel";
 type AdminTab = "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "external-visits" | "qr-scanner" | "target-photo";
 type UserSortField = "name" | "status" | "role" | "club" | "account" | "phone";
 type SortDirection = "asc" | "desc";
+type RebuildIssue = { reason: string; competition_id: number; category_id: string; achievement_id: number; user_email?: string; stored_place?: number; current_place?: number; stored_points?: string; current_points?: string; status?: string };
+type RebuildReport = { completed_at: string; ranking_entries_count: number; achievement_entries_count: number; achievement_consistency_issues_count: number; achievement_consistency_issues: RebuildIssue[] };
 type AdminUser = {
   id: number;
   email: string;
@@ -303,35 +305,6 @@ type MonitoringData = {
   recent_logs: Record<string, string[]>;
 };
 
-type ResultsTableSettings = {
-  grid_template_columns: string;
-  min_width: string;
-  row_padding_y: string;
-};
-
-type UiSettings = {
-  block_padding: string;
-  block_min_height: string;
-  block_radius: string;
-  button_padding_x: string;
-  button_padding_y: string;
-  button_min_height: string;
-  button_radius: string;
-  navbar_padding_x: string;
-  navbar_padding_y: string;
-  navbar_content_max_width: string;
-};
-
-type ProfileSettings = {
-  label_color: string;
-  value_color: string;
-  label_font_size: string;
-  value_font_size: string;
-  row_gap: string;
-  achievement_icon_size: string;
-  achievement_gap: string;
-};
-
 type ActivationEmailTemplate = {
   subject: string;
   text_body: string;
@@ -434,58 +407,6 @@ const requestedRoleLabels: Record<string, string> = {
 
 const adReportPeriodOptions = [30, 90, 180, 365];
 
-const defaultResultsTableSettings: ResultsTableSettings = {
-  grid_template_columns: "80px 1.6fr 1fr 1.1fr 120px",
-  min_width: "820px",
-  row_padding_y: "0.75rem",
-};
-
-const defaultUiSettings: UiSettings = {
-  block_padding: "1.5rem",
-  block_min_height: "0px",
-  block_radius: "1.5rem",
-  button_padding_x: "1.25rem",
-  button_padding_y: "0.75rem",
-  button_min_height: "0px",
-  button_radius: "0.75rem",
-  navbar_padding_x: "1.5rem",
-  navbar_padding_y: "0.75rem",
-  navbar_content_max_width: "100%",
-};
-
-const defaultProfileSettings: ProfileSettings = {
-  label_color: "#f87171",
-  value_color: "#f9fafb",
-  label_font_size: "1.125rem",
-  value_font_size: "1.25rem",
-  row_gap: "2rem",
-  achievement_icon_size: "4rem",
-  achievement_gap: "1.25rem",
-};
-
-const uiCssVariableNames: Record<keyof UiSettings, string> = {
-  block_padding: "--ss-block-padding",
-  block_min_height: "--ss-block-min-height",
-  block_radius: "--ss-block-radius",
-  button_padding_x: "--ss-button-padding-x",
-  button_padding_y: "--ss-button-padding-y",
-  button_min_height: "--ss-button-min-height",
-  button_radius: "--ss-button-radius",
-  navbar_padding_x: "--ss-navbar-padding-x",
-  navbar_padding_y: "--ss-navbar-padding-y",
-  navbar_content_max_width: "--ss-navbar-content-max-width",
-};
-
-const profileCssVariableNames: Record<keyof ProfileSettings, string> = {
-  label_color: "--ss-profile-label-color",
-  value_color: "--ss-profile-value-color",
-  label_font_size: "--ss-profile-label-font-size",
-  value_font_size: "--ss-profile-value-font-size",
-  row_gap: "--ss-profile-row-gap",
-  achievement_icon_size: "--ss-profile-achievement-icon-size",
-  achievement_gap: "--ss-profile-achievement-gap",
-};
-
 function displayRangeValue(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") {
     return "brak";
@@ -585,15 +506,14 @@ export default function AdminClient({
       ? ""
       : localStorage.getItem("email") || ""
   );
-  const [resultsTableSettings, setResultsTableSettings] = useState<ResultsTableSettings>(defaultResultsTableSettings);
-  const [uiSettings, setUiSettings] = useState<UiSettings>(defaultUiSettings);
-  const [profileSettings, setProfileSettings] = useState<ProfileSettings>(defaultProfileSettings);
   const [premiumSettings, setPremiumSettings] = useState<PremiumSettings>(defaultPremiumSettings);
   const [premiumSaving, setPremiumSaving] = useState(false);
   const [activationEmailTemplate, setActivationEmailTemplate] = useState<ActivationEmailTemplate>(defaultActivationEmailTemplate);
   const [emailAssetUploading, setEmailAssetUploading] = useState(false);
   const [activationEmailTestSending, setActivationEmailTestSending] = useState(false);
   const [derivedCacheWorking, setDerivedCacheWorking] = useState(false);
+  const [lastRebuild, setLastRebuild] = useState<RebuildReport | null>(null);
+  const [lastRebuildError, setLastRebuildError] = useState("");
   const [editingShootingRange, setEditingShootingRange] = useState<EditableShootingRange | null>(null);
   const [rangeEditForm, setRangeEditForm] = useState<ShootingRangeEditForm>({
     source_range_id: "",
@@ -606,6 +526,23 @@ export default function AdminClient({
   });
   const [rangeEditSaving, setRangeEditSaving] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (activeTab !== "settings" || !isAdmin()) return;
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await authFetch(apiUrl("/admin/derived-cache/last"), { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Nie udało się pobrać ostatniego wyniku przeliczania.");
+        const data: RebuildReport | null = await response.json();
+        if (!controller.signal.aborted) { setLastRebuild(data); setLastRebuildError(""); }
+      } catch {
+        if (!controller.signal.aborted) setLastRebuildError("Nie udało się pobrać ostatniego wyniku przeliczania.");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [activeTab]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -659,7 +596,7 @@ export default function AdminClient({
 
     async function loadAdminData() {
       try {
-        const [usersResponse, pzssClubsResponse, competitionsResponse, shootingRangeSubmissionsResponse, shootingRangesResponse, tableSettingsResponse, uiSettingsResponse, profileSettingsResponse, premiumSettingsResponse, activationEmailResponse, monitoringResponse, adReportResponse] = await Promise.all([
+        const [usersResponse, pzssClubsResponse, competitionsResponse, shootingRangeSubmissionsResponse, shootingRangesResponse, premiumSettingsResponse, activationEmailResponse, monitoringResponse, adReportResponse] = await Promise.all([
           fetch(
             apiUrl("/admin/users"),
             {
@@ -696,30 +633,6 @@ export default function AdminClient({
             apiUrl("/shooting-ranges"),
             {
               cache: "no-store",
-            }
-          ),
-          fetch(
-            apiUrl("/admin/settings/results-table"),
-            {
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
-            }
-          ),
-          fetch(
-            apiUrl("/admin/settings/ui"),
-            {
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
-            }
-          ),
-          fetch(
-            apiUrl("/admin/settings/profile"),
-            {
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
             }
           ),
           fetch(
@@ -761,9 +674,6 @@ export default function AdminClient({
         const competitionsData = await competitionsResponse.json();
         const shootingRangeSubmissionsData = await shootingRangeSubmissionsResponse.json();
         const shootingRangesData = await shootingRangesResponse.json();
-        const tableSettingsData = await tableSettingsResponse.json();
-        const uiSettingsData = await uiSettingsResponse.json();
-        const profileSettingsData = await profileSettingsResponse.json();
         const premiumSettingsData = await premiumSettingsResponse.json();
         const activationEmailData = await activationEmailResponse.json();
         const monitoringData = await monitoringResponse.json();
@@ -798,21 +708,6 @@ export default function AdminClient({
           return;
         }
 
-        if (!tableSettingsResponse.ok) {
-          setMessage(tableSettingsData.detail || "Nie udało się pobrać ustawień tabeli ❌");
-          return;
-        }
-
-        if (!uiSettingsResponse.ok) {
-          setMessage(uiSettingsData.detail || "Nie udało się pobrać ustawień UI ❌");
-          return;
-        }
-
-        if (!profileSettingsResponse.ok) {
-          setMessage(profileSettingsData.detail || "Nie udało się pobrać ustawień profilu ❌");
-          return;
-        }
-
         if (!premiumSettingsResponse.ok) {
           setMessage(premiumSettingsData.detail || "Nie udało się pobrać ustawień Premium ❌");
           return;
@@ -843,32 +738,6 @@ export default function AdminClient({
         setShootingRanges(shootingRangesData);
         setMonitoring(monitoringData);
         setAdReport(adReportData);
-        setResultsTableSettings({
-          grid_template_columns: tableSettingsData.grid_template_columns || defaultResultsTableSettings.grid_template_columns,
-          min_width: tableSettingsData.min_width || defaultResultsTableSettings.min_width,
-          row_padding_y: tableSettingsData.row_padding_y || defaultResultsTableSettings.row_padding_y,
-        });
-        setUiSettings({
-          block_padding: uiSettingsData.block_padding || defaultUiSettings.block_padding,
-          block_min_height: uiSettingsData.block_min_height || defaultUiSettings.block_min_height,
-          block_radius: uiSettingsData.block_radius || defaultUiSettings.block_radius,
-          button_padding_x: uiSettingsData.button_padding_x || defaultUiSettings.button_padding_x,
-          button_padding_y: uiSettingsData.button_padding_y || defaultUiSettings.button_padding_y,
-          button_min_height: uiSettingsData.button_min_height || defaultUiSettings.button_min_height,
-          button_radius: uiSettingsData.button_radius || defaultUiSettings.button_radius,
-          navbar_padding_x: uiSettingsData.navbar_padding_x || defaultUiSettings.navbar_padding_x,
-          navbar_padding_y: uiSettingsData.navbar_padding_y || defaultUiSettings.navbar_padding_y,
-          navbar_content_max_width: uiSettingsData.navbar_content_max_width || defaultUiSettings.navbar_content_max_width,
-        });
-        setProfileSettings({
-          label_color: profileSettingsData.label_color || defaultProfileSettings.label_color,
-          value_color: profileSettingsData.value_color || defaultProfileSettings.value_color,
-          label_font_size: profileSettingsData.label_font_size || defaultProfileSettings.label_font_size,
-          value_font_size: profileSettingsData.value_font_size || defaultProfileSettings.value_font_size,
-          row_gap: profileSettingsData.row_gap || defaultProfileSettings.row_gap,
-          achievement_icon_size: profileSettingsData.achievement_icon_size || defaultProfileSettings.achievement_icon_size,
-          achievement_gap: profileSettingsData.achievement_gap || defaultProfileSettings.achievement_gap,
-        });
         setPremiumSettings(normalizePremiumSettings(premiumSettingsData));
         setActivationEmailTemplate({
           subject: activationEmailData.subject || defaultActivationEmailTemplate.subject,
@@ -1083,24 +952,6 @@ export default function AdminClient({
     return user.roles?.length
       ? user.roles
       : [user.role];
-  }
-
-  function applyUiSettings(settings: UiSettings) {
-    Object.entries(uiCssVariableNames).forEach(([key, variableName]) => {
-      document.documentElement.style.setProperty(
-        variableName,
-        settings[key as keyof UiSettings]
-      );
-    });
-  }
-
-  function applyProfileSettings(settings: ProfileSettings) {
-    Object.entries(profileCssVariableNames).forEach(([key, variableName]) => {
-      document.documentElement.style.setProperty(
-        variableName,
-        settings[key as keyof ProfileSettings]
-      );
-    });
   }
 
   function normalizePremiumSettings(data: Partial<PremiumSettings>): PremiumSettings {
@@ -1974,131 +1825,6 @@ export default function AdminClient({
     }
   }
 
-  async function saveResultsTableSettings() {
-    const token = getAccessToken();
-
-    try {
-      setMessage("");
-
-      const response = await fetch(
-        apiUrl("/admin/settings/results-table"),
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(resultsTableSettings),
-        }
-      );
-      const data = await response.json();
-
-      if (!response.ok) {
-        setMessage(data.detail || "Nie udało się zapisać ustawień ❌");
-        return;
-      }
-
-      setResultsTableSettings({
-        grid_template_columns: data.grid_template_columns || defaultResultsTableSettings.grid_template_columns,
-        min_width: data.min_width || defaultResultsTableSettings.min_width,
-        row_padding_y: data.row_padding_y || defaultResultsTableSettings.row_padding_y,
-      });
-      setMessage("Ustawienia tabeli wyników zapisane ✅");
-    } catch (error) {
-      console.error(error);
-      setMessage("Błąd połączenia z serwerem ❌");
-    }
-  }
-
-  async function saveUiSettings() {
-    const token = getAccessToken();
-
-    try {
-      setMessage("");
-
-      const response = await fetch(
-        apiUrl("/admin/settings/ui"),
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(uiSettings),
-        }
-      );
-      const data = await response.json();
-
-      if (!response.ok) {
-        setMessage(data.detail || "Nie udało się zapisać ustawień UI ❌");
-        return;
-      }
-
-      const nextUiSettings = {
-        block_padding: data.block_padding || defaultUiSettings.block_padding,
-        block_min_height: data.block_min_height || defaultUiSettings.block_min_height,
-        block_radius: data.block_radius || defaultUiSettings.block_radius,
-        button_padding_x: data.button_padding_x || defaultUiSettings.button_padding_x,
-        button_padding_y: data.button_padding_y || defaultUiSettings.button_padding_y,
-        button_min_height: data.button_min_height || defaultUiSettings.button_min_height,
-        button_radius: data.button_radius || defaultUiSettings.button_radius,
-        navbar_padding_x: data.navbar_padding_x || defaultUiSettings.navbar_padding_x,
-        navbar_padding_y: data.navbar_padding_y || defaultUiSettings.navbar_padding_y,
-        navbar_content_max_width: data.navbar_content_max_width || defaultUiSettings.navbar_content_max_width,
-      };
-
-      setUiSettings(nextUiSettings);
-      applyUiSettings(nextUiSettings);
-      setMessage("Ustawienia UI zapisane ✅");
-    } catch (error) {
-      console.error(error);
-      setMessage("Błąd połączenia z serwerem ❌");
-    }
-  }
-
-  async function saveProfileSettings() {
-    const token = getAccessToken();
-
-    try {
-      setMessage("");
-
-      const response = await fetch(
-        apiUrl("/admin/settings/profile"),
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(profileSettings),
-        }
-      );
-      const data = await response.json();
-
-      if (!response.ok) {
-        setMessage(data.detail || "Nie udało się zapisać ustawień profilu ❌");
-        return;
-      }
-
-      const nextProfileSettings = {
-        label_color: data.label_color || defaultProfileSettings.label_color,
-        value_color: data.value_color || defaultProfileSettings.value_color,
-        label_font_size: data.label_font_size || defaultProfileSettings.label_font_size,
-        value_font_size: data.value_font_size || defaultProfileSettings.value_font_size,
-        row_gap: data.row_gap || defaultProfileSettings.row_gap,
-        achievement_icon_size: data.achievement_icon_size || defaultProfileSettings.achievement_icon_size,
-        achievement_gap: data.achievement_gap || defaultProfileSettings.achievement_gap,
-      };
-
-      setProfileSettings(nextProfileSettings);
-      applyProfileSettings(nextProfileSettings);
-      setMessage("Ustawienia profilu zapisane ✅");
-    } catch (error) {
-      console.error(error);
-      setMessage("Błąd połączenia z serwerem ❌");
-    }
-  }
-
   async function rebuildDerivedCache() {
     const confirmed = window.confirm(
       "Czy przeliczyć od zera wszystkie rankingi i odznaczenia? Operacja może potrwać kilkadziesiąt sekund."
@@ -2131,6 +1857,8 @@ export default function AdminClient({
       }
 
       const issuesCount = Number(data.achievement_consistency_issues_count || 0);
+      setLastRebuild(data);
+      setLastRebuildError("");
       setMessage(
         `Przeliczono rankingi: ${data.ranking_entries_count}, odznaczenia: ${data.achievement_entries_count}. ${
           issuesCount === 0
@@ -4014,11 +3742,11 @@ export default function AdminClient({
           <section className="ui-block bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
             <div className="mb-6">
               <h2 className="text-3xl font-bold text-white mb-2">
-                Settings
+                Ustawienia
               </h2>
 
               <p className="text-gray-400">
-                Globalne ustawienia wyglądu systemu.
+                Wiadomości i narzędzia serwisowe.
               </p>
             </div>
 
@@ -4135,338 +3863,6 @@ export default function AdminClient({
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5">
-                <h3 className="text-2xl font-bold text-white mb-4">
-                  Bloki
-                </h3>
-
-                <div className="grid md:grid-cols-3 gap-4">
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Wewnętrzny odstęp bloku
-                    </span>
-
-                    <input
-                      value={uiSettings.block_padding}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        block_padding: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.5rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Minimalna wysokość bloku
-                    </span>
-
-                    <input
-                      value={uiSettings.block_min_height}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        block_min_height: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="0px"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Zaokrąglenie bloków
-                    </span>
-
-                    <input
-                      value={uiSettings.block_radius}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        block_radius: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.5rem"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5">
-                <h3 className="text-2xl font-bold text-white mb-4">
-                  Przyciski
-                </h3>
-
-                <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Szerokość przycisków
-                    </span>
-
-                    <input
-                      value={uiSettings.button_padding_x}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        button_padding_x: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.25rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Wysokość przycisków
-                    </span>
-
-                    <input
-                      value={uiSettings.button_padding_y}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        button_padding_y: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="0.75rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Minimalna wysokość
-                    </span>
-
-                    <input
-                      value={uiSettings.button_min_height}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        button_min_height: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="0px"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Zaokrąglenie
-                    </span>
-
-                    <input
-                      value={uiSettings.button_radius}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        button_radius: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="0.75rem"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5">
-                <h3 className="text-2xl font-bold text-white mb-4">
-                  Navbar
-                </h3>
-
-                <div className="grid md:grid-cols-3 gap-4">
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Szerokość odstępów
-                    </span>
-
-                    <input
-                      value={uiSettings.navbar_padding_x}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        navbar_padding_x: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.5rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Wysokość navbaru
-                    </span>
-
-                    <input
-                      value={uiSettings.navbar_padding_y}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        navbar_padding_y: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="0.75rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Maksymalna szerokość treści
-                    </span>
-
-                    <input
-                      value={uiSettings.navbar_content_max_width}
-                      onChange={(event) => setUiSettings((currentSettings) => ({
-                        ...currentSettings,
-                        navbar_content_max_width: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="100%"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={saveUiSettings}
-                className="ui-button bg-green-700 hover:bg-green-600 text-white px-5 py-3 rounded-xl font-bold transition"
-              >
-                Zapisz ustawienia UI
-              </button>
-
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5 space-y-5">
-                <div>
-                  <h3 className="text-2xl font-bold text-white">
-                    Profil
-                  </h3>
-
-                  <p className="mt-1 text-sm text-gray-500">
-                    Ustawienia wyglądu danych zawodnika oraz odznaczeń na stronie profilu.
-                  </p>
-                </div>
-
-                <div className="grid md:grid-cols-2 lg:grid-cols-5 gap-4">
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Kolor etykiet
-                    </span>
-
-                    <input
-                      type="color"
-                      value={profileSettings.label_color}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        label_color: event.target.value,
-                      }))}
-                      className="h-12 w-full bg-zinc-800 border border-zinc-700 rounded-xl px-2 py-2"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Kolor wartości
-                    </span>
-
-                    <input
-                      type="color"
-                      value={profileSettings.value_color}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        value_color: event.target.value,
-                      }))}
-                      className="h-12 w-full bg-zinc-800 border border-zinc-700 rounded-xl px-2 py-2"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Wielkość etykiet
-                    </span>
-
-                    <input
-                      value={profileSettings.label_font_size}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        label_font_size: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.125rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Wielkość wartości
-                    </span>
-
-                    <input
-                      value={profileSettings.value_font_size}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        value_font_size: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.25rem"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Odstęp między wierszami
-                    </span>
-
-                    <input
-                      value={profileSettings.row_gap}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        row_gap: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="2rem"
-                    />
-                  </label>
-                </div>
-
-                <div className="grid md:grid-cols-2 gap-4">
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Rozmiar ikon odznaczeń
-                    </span>
-
-                    <input
-                      value={profileSettings.achievement_icon_size}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        achievement_icon_size: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="4rem"
-                    />
-
-                    <p className="mt-2 text-sm text-gray-500">
-                      Steruje rozmiarem pistoletu, karabinu, strzelby i pucharu w profilu.
-                    </p>
-                  </label>
-
-                  <label className="block">
-                    <span className="block text-white font-semibold mb-2">
-                      Odstęp między odznaczeniami
-                    </span>
-
-                    <input
-                      value={profileSettings.achievement_gap}
-                      onChange={(event) => setProfileSettings((currentSettings) => ({
-                        ...currentSettings,
-                        achievement_gap: event.target.value,
-                      }))}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                      placeholder="1.25rem"
-                    />
-                  </label>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={saveProfileSettings}
-                  className="ui-button bg-green-700 hover:bg-green-600 text-white px-5 py-3 rounded-xl font-bold transition"
-                >
-                  Zapisz ustawienia profilu
-                </button>
-              </div>
-
               <div className="rounded-2xl border border-yellow-600/50 bg-yellow-500/10 p-5 space-y-4">
                 <div>
                   <h3 className="text-2xl font-bold text-white">
@@ -4490,75 +3886,20 @@ export default function AdminClient({
                     ? "Przeliczanie..."
                     : "Przelicz rankingi i odznaczenia od zera"}
                 </button>
+                {lastRebuildError && <p role="alert" className="text-red-200">{lastRebuildError}</p>}
+                {lastRebuild ? <div className="space-y-2 rounded-xl border border-yellow-600/40 bg-black/20 p-4 text-yellow-50">
+                  <p><strong>Ostatnie przeliczenie:</strong> {formatDateTime(lastRebuild.completed_at)}</p>
+                  <p>Wpisy rankingu: {lastRebuild.ranking_entries_count} · Odznaczenia: {lastRebuild.achievement_entries_count}</p>
+                  <p>Kontrola spójności: {lastRebuild.achievement_consistency_issues_count === 0 ? "nie wykryto problemów" : `wykryto ${lastRebuild.achievement_consistency_issues_count} problemów (maksymalnie 50)`}.</p>
+                  {lastRebuild.achievement_consistency_issues.length > 0 && <ul className="space-y-2">{lastRebuild.achievement_consistency_issues.map((issue, index) => <li key={`${issue.achievement_id}-${index}`} className="rounded-lg bg-black/20 p-3 text-sm">
+                    <strong>{({ missing_competition: "Brak zawodów", competition_not_completed: "Zawody nie są zakończone", participant_not_in_category: "Brak zawodnika w konkurencji", stale_result: "Wynik lub miejsce są nieaktualne" } as Record<string, string>)[issue.reason] || issue.reason}</strong>
+                    {` · zawody #${issue.competition_id} · konkurencja ${issue.category_id} · odznaczenie #${issue.achievement_id}`}
+                    {issue.user_email && ` · ${issue.user_email}`}
+                    {issue.reason === "stale_result" && ` · zapisane: ${issue.stored_place}. miejsce, ${issue.stored_points} pkt; obecne: ${issue.current_place}. miejsce, ${issue.current_points} pkt`}
+                  </li>)}</ul>}
+                </div> : !lastRebuildError && <p className="text-sm text-yellow-100/80">Brak zapisanego wyniku ręcznego przeliczania.</p>}
               </div>
 
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5 space-y-5">
-                <h3 className="text-2xl font-bold text-white">
-                  Tabela wyników
-                </h3>
-
-                <label className="block">
-                  <span className="block text-white font-semibold mb-2">
-                    Układ kolumn tabeli wyników
-                  </span>
-
-                  <input
-                    value={resultsTableSettings.grid_template_columns}
-                    onChange={(event) => setResultsTableSettings((currentSettings) => ({
-                      ...currentSettings,
-                      grid_template_columns: event.target.value,
-                    }))}
-                    className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                    placeholder="80px 1.6fr 1fr 1.1fr 120px"
-                  />
-
-                  <p className="text-gray-500 text-sm mt-2">
-                    Kolejność: Miejsce, Zawodnik, Licencja, Klub, Punkty.
-                  </p>
-                </label>
-
-                <div className="grid md:grid-cols-2 gap-4">
-                <label className="block">
-                  <span className="block text-white font-semibold mb-2">
-                    Minimalna szerokość tabeli
-                  </span>
-
-                  <input
-                    value={resultsTableSettings.min_width}
-                    onChange={(event) => setResultsTableSettings((currentSettings) => ({
-                      ...currentSettings,
-                      min_width: event.target.value,
-                    }))}
-                    className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                    placeholder="820px"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="block text-white font-semibold mb-2">
-                    Wysokość wierszy
-                  </span>
-
-                  <input
-                    value={resultsTableSettings.row_padding_y}
-                    onChange={(event) => setResultsTableSettings((currentSettings) => ({
-                      ...currentSettings,
-                      row_padding_y: event.target.value,
-                    }))}
-                    className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-500"
-                    placeholder="0.75rem"
-                  />
-                </label>
-              </div>
-
-              <button
-                type="button"
-                onClick={saveResultsTableSettings}
-                className="ui-button bg-green-700 hover:bg-green-600 text-white px-5 py-3 rounded-xl font-bold transition"
-              >
-                Zapisz ustawienia tabeli
-              </button>
-              </div>
             </div>
           </section>
         ) : activeTab === "ads" ? (

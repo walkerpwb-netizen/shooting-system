@@ -775,35 +775,6 @@ class ParticipantSquadGroupsLayoutData(BaseModel):
     assignments: list[ParticipantSquadGroupAssignmentData]
 
 
-class ResultsTableSettingsData(BaseModel):
-    grid_template_columns: str
-    min_width: str
-    row_padding_y: str
-
-
-class UiSettingsData(BaseModel):
-    block_padding: str
-    block_min_height: str
-    block_radius: str
-    button_padding_x: str
-    button_padding_y: str
-    button_min_height: str
-    button_radius: str
-    navbar_padding_x: str
-    navbar_padding_y: str
-    navbar_content_max_width: str
-
-
-class ProfileSettingsData(BaseModel):
-    label_color: str
-    value_color: str
-    label_font_size: str
-    value_font_size: str
-    row_gap: str
-    achievement_icon_size: str = "4rem"
-    achievement_gap: str = "1.25rem"
-
-
 class AdEventData(BaseModel):
     slot: str
     device: str
@@ -849,32 +820,6 @@ POLISH_VOIVODESHIPS = [
     "wielkopolskie",
     "zachodniopomorskie",
 ]
-RESULTS_TABLE_SETTINGS_DEFAULTS = {
-    "grid_template_columns": "80px 1.6fr 1fr 1.1fr 120px",
-    "min_width": "820px",
-    "row_padding_y": "0.75rem",
-}
-UI_SETTINGS_DEFAULTS = {
-    "block_padding": "1.5rem",
-    "block_min_height": "0px",
-    "block_radius": "1.5rem",
-    "button_padding_x": "1.25rem",
-    "button_padding_y": "0.75rem",
-    "button_min_height": "0px",
-    "button_radius": "0.75rem",
-    "navbar_padding_x": "1.5rem",
-    "navbar_padding_y": "0.75rem",
-    "navbar_content_max_width": "100%",
-}
-PROFILE_SETTINGS_DEFAULTS = {
-    "profile_label_color": "#f87171",
-    "profile_value_color": "#f9fafb",
-    "profile_label_font_size": "1.125rem",
-    "profile_value_font_size": "1.25rem",
-    "profile_row_gap": "2rem",
-    "profile_achievement_icon_size": "4rem",
-    "profile_achievement_gap": "1.25rem",
-}
 PREMIUM_SETTINGS_KEY = "premium_packages"
 PREMIUM_FEATURES = {
     "shooter": [
@@ -1152,105 +1097,6 @@ def set_user_roles(user: User, roles: list[str]):
     user.role = primary_role(normalized_roles)
 
 
-def validate_results_table_settings(data: ResultsTableSettingsData):
-    grid_template_columns = data.grid_template_columns.strip()
-    min_width = data.min_width.strip()
-    row_padding_y = data.row_padding_y.strip()
-    safe_css_pattern = r"^[0-9a-zA-Z.%_(), -]+$"
-    size_pattern = r"^\d+(\.\d+)?(px|rem|em|%)$"
-
-    if not re.fullmatch(safe_css_pattern, grid_template_columns):
-        raise HTTPException(
-            status_code=400,
-            detail="Układ kolumn może zawierać tylko bezpieczne wartości CSS"
-        )
-
-    if len(grid_template_columns.split()) != 5:
-        raise HTTPException(
-            status_code=400,
-            detail="Podaj 5 wartości: Miejsce Zawodnik Licencja Klub Punkty"
-        )
-
-    if not re.fullmatch(size_pattern, min_width):
-        raise HTTPException(
-            status_code=400,
-            detail="Minimalna szerokość musi mieć jednostkę px, rem, em albo %"
-        )
-
-    if not re.fullmatch(size_pattern, row_padding_y):
-        raise HTTPException(
-            status_code=400,
-            detail="Wysokość wiersza musi mieć jednostkę px, rem, em albo %"
-        )
-
-    return {
-        "grid_template_columns": grid_template_columns,
-        "min_width": min_width,
-        "row_padding_y": row_padding_y,
-    }
-
-
-def validate_ui_settings(data: UiSettingsData):
-    settings = {
-        "block_padding": data.block_padding.strip(),
-        "block_min_height": data.block_min_height.strip(),
-        "block_radius": data.block_radius.strip(),
-        "button_padding_x": data.button_padding_x.strip(),
-        "button_padding_y": data.button_padding_y.strip(),
-        "button_min_height": data.button_min_height.strip(),
-        "button_radius": data.button_radius.strip(),
-        "navbar_padding_x": data.navbar_padding_x.strip(),
-        "navbar_padding_y": data.navbar_padding_y.strip(),
-        "navbar_content_max_width": data.navbar_content_max_width.strip(),
-    }
-    size_pattern = r"^\d+(\.\d+)?(px|rem|em|%)$"
-
-    for key, value in settings.items():
-        if not re.fullmatch(size_pattern, value):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Wartość {key} musi mieć jednostkę px, rem, em albo %"
-            )
-
-    return settings
-
-
-def validate_profile_settings(data: ProfileSettingsData):
-    settings = {
-        "profile_label_color": data.label_color.strip(),
-        "profile_value_color": data.value_color.strip(),
-        "profile_label_font_size": data.label_font_size.strip(),
-        "profile_value_font_size": data.value_font_size.strip(),
-        "profile_row_gap": data.row_gap.strip(),
-        "profile_achievement_icon_size": data.achievement_icon_size.strip(),
-        "profile_achievement_gap": data.achievement_gap.strip(),
-    }
-    color_pattern = r"^#[0-9a-fA-F]{6}$"
-    size_pattern = r"^\d+(\.\d+)?(px|rem|em|%)$"
-
-    for key in ["profile_label_color", "profile_value_color"]:
-        if not re.fullmatch(color_pattern, settings[key]):
-            raise HTTPException(
-                status_code=400,
-                detail="Kolor profilu musi być w formacie HEX, np. #f87171"
-            )
-
-    for key in [
-        "profile_label_font_size",
-        "profile_value_font_size",
-        "profile_row_gap",
-        "profile_achievement_icon_size",
-        "profile_achievement_gap",
-    ]:
-        if not re.fullmatch(size_pattern, settings[key]):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Wartość {key} musi mieć jednostkę px, rem, em albo %"
-            )
-
-    return settings
-
-
 def normalize_premium_price(value: str):
     price_text = (value or "").strip().replace(",", ".")
 
@@ -1371,25 +1217,6 @@ def validate_registration_form_integrity(data: RegisterData | PzssClubRegisterDa
         )
 
 
-def get_setting_value(key: str, db):
-    setting = (
-        db.query(AppSetting)
-        .filter(AppSetting.key == key)
-        .first()
-    )
-
-    if setting:
-        return setting.value
-
-    defaults = {
-        **RESULTS_TABLE_SETTINGS_DEFAULTS,
-        **UI_SETTINGS_DEFAULTS,
-        **PROFILE_SETTINGS_DEFAULTS,
-    }
-
-    return defaults[key]
-
-
 def set_setting_value(key: str, value: str, db):
     setting = (
         db.query(AppSetting)
@@ -1456,37 +1283,6 @@ def validate_activation_email_template(data: ActivationEmailTemplateData):
             )
 
     return template
-
-
-def get_results_table_settings(db):
-    return {
-        key: get_setting_value(key, db)
-        for key in RESULTS_TABLE_SETTINGS_DEFAULTS
-    }
-
-
-def get_ui_settings(db):
-    return {
-        key: get_setting_value(key, db)
-        for key in UI_SETTINGS_DEFAULTS
-    }
-
-
-def get_profile_settings(db):
-    stored_settings = {
-        key: get_setting_value(key, db)
-        for key in PROFILE_SETTINGS_DEFAULTS
-    }
-
-    return {
-        "label_color": stored_settings["profile_label_color"],
-        "value_color": stored_settings["profile_value_color"],
-        "label_font_size": stored_settings["profile_label_font_size"],
-        "value_font_size": stored_settings["profile_value_font_size"],
-        "row_gap": stored_settings["profile_row_gap"],
-        "achievement_icon_size": stored_settings["profile_achievement_icon_size"],
-        "achievement_gap": stored_settings["profile_achievement_gap"],
-    }
 
 
 def get_premium_settings(db):
@@ -10285,21 +10081,6 @@ def create_ad_event(
     }
 
 
-@app.get("/settings/results-table")
-def get_public_results_table_settings(db=Depends(get_db)):
-    return get_results_table_settings(db)
-
-
-@app.get("/settings/ui")
-def get_public_ui_settings(db=Depends(get_db)):
-    return get_ui_settings(db)
-
-
-@app.get("/settings/profile")
-def get_public_profile_settings(db=Depends(get_db)):
-    return get_profile_settings(db)
-
-
 @app.get("/settings/premium")
 def get_public_premium_settings(db=Depends(get_db)):
     return get_premium_settings(db)
@@ -10332,30 +10113,6 @@ def replace_home_screen(
     beta_user: User = Depends(get_current_beta_tester),
 ):
     return save_home_screen_image(kind, image)
-
-
-@app.get("/admin/settings/results-table")
-def get_admin_results_table_settings(
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    return get_results_table_settings(db)
-
-
-@app.get("/admin/settings/ui")
-def get_admin_ui_settings(
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    return get_ui_settings(db)
-
-
-@app.get("/admin/settings/profile")
-def get_admin_profile_settings(
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    return get_profile_settings(db)
 
 
 @app.get("/admin/settings/premium")
@@ -10409,54 +10166,6 @@ def download_admin_ad_report_pdf(
             "Cache-Control": "no-store",
         },
     )
-
-
-@app.put("/admin/settings/results-table")
-def update_admin_results_table_settings(
-    data: ResultsTableSettingsData,
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    settings = validate_results_table_settings(data)
-
-    for key, value in settings.items():
-        set_setting_value(key, value, db)
-
-    db.commit()
-
-    return get_results_table_settings(db)
-
-
-@app.put("/admin/settings/ui")
-def update_admin_ui_settings(
-    data: UiSettingsData,
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    settings = validate_ui_settings(data)
-
-    for key, value in settings.items():
-        set_setting_value(key, value, db)
-
-    db.commit()
-
-    return get_ui_settings(db)
-
-
-@app.put("/admin/settings/profile")
-def update_admin_profile_settings(
-    data: ProfileSettingsData,
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    settings = validate_profile_settings(data)
-
-    for key, value in settings.items():
-        set_setting_value(key, value, db)
-
-    db.commit()
-
-    return get_profile_settings(db)
 
 
 @app.put("/admin/settings/premium")
@@ -12116,6 +11825,21 @@ def admin_delete_competition(
     }
 
 
+@app.get("/admin/derived-cache/last")
+def admin_last_derived_cache_rebuild(
+    admin: User = Depends(get_current_admin),
+    db=Depends(get_db),
+):
+    setting = db.query(AppSetting).filter(AppSetting.key == "last_derived_cache_rebuild").first()
+    if not setting:
+        return None
+    try:
+        result = json.loads(setting.value)
+        return result if isinstance(result, dict) else None
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
 @app.post("/admin/derived-cache/rebuild")
 def admin_rebuild_derived_cache(
     admin: User = Depends(get_current_admin),
@@ -12123,15 +11847,17 @@ def admin_rebuild_derived_cache(
 ):
     refresh_result = refresh_ranking_and_achievement_entries(db)
     consistency_issues = achievement_consistency_issues(db)
-    db.commit()
-
-    return {
+    result = {
         "message": "Rankingi i odznaczenia zostały przeliczone od zera",
+        "completed_at": utc_now_iso(),
         "ranking_entries_count": refresh_result["ranking_entries_count"],
         "achievement_entries_count": refresh_result["achievement_entries_count"],
         "achievement_consistency_issues_count": len(consistency_issues),
         "achievement_consistency_issues": consistency_issues,
     }
+    set_setting_value("last_derived_cache_rebuild", json.dumps(result, ensure_ascii=False), db)
+    db.commit()
+    return result
 
 
 @app.post("/register")

@@ -3,7 +3,6 @@ import "./globals.css";
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
 import AppNavigation from "@/components/AppNavigation";
-import GlobalUiSettings from "./components/GlobalUiSettings";
 import MaintenanceGuard from "./components/MaintenanceGuard";
 
 import { siteUrl, homeTitle, homeDescription } from "@/lib/page-metadata";
@@ -55,7 +54,6 @@ export default function RootLayout({
     >
       <body className="min-h-full">
         <MaintenanceGuard />
-        <GlobalUiSettings />
         <AppNavigation />
         <Navbar />
         {children}
