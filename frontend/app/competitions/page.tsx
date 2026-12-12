@@ -1,4 +1,3 @@
-import TestEventName from "@/components/TestEventName";
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/page-metadata";
 import type { Metadata } from "next";
@@ -175,23 +174,6 @@ export default async function CompetitionsPage({
           />
         </div>
 
-        {activeTab.key !== "finished" && activeTab.key !== "joined" && visibleCompetitions.length === 0 && (
-          <div className="mb-6 space-y-2 text-zinc-600 dark:text-gray-400">
-            {competitions.some((event) => event.status === "completed") ? (
-              <>
-              <p>Możesz też przejrzeć <Link className="font-semibold text-green-700 underline dark:text-green-400" href="/competitions?status=finished">zakończone zawody</Link> i ich szczegóły.</p>
-              <ul className="list-inside list-disc">
-                {competitions.filter((event) => event.status === "completed").sort((a, b) => parseCompetitionTime(b.date) - parseCompetitionTime(a.date)).slice(0, 3).map((event) => (
-                  <li key={`${event.is_test ? "test" : "real"}-${event.id}`}><Link className="underline" href={`/competitions/${event.id}${event.is_test ? "?test=1" : ""}`}>{event.is_test ? <TestEventName name={event.name} expiresAt={event.expires_at} /> : event.name} — {event.date}</Link></li>
-                ))}
-              </ul>
-              </>
-            ) : (
-              <p>Nie ma obecnie opublikowanych zakończonych zawodów. Sprawdź ponownie później.</p>
-            )}
-          </div>
-        )}
-
         <CompetitionList
           competitions={visibleCompetitions}
           showJoinButton={activeTab.key === "upcoming"}
@@ -200,6 +182,11 @@ export default async function CompetitionsPage({
           mapHref={`/competitions/map?status=${activeTab.key === "joined" ? "upcoming" : activeTab.key}`}
           onlyMyEntries={activeTab.key === "joined"}
         />
+        {activeTab.key !== "finished" && activeTab.key !== "joined" && visibleCompetitions.length === 0 && competitions.some((event) => event.status === "completed") && (
+          <p className="mt-6 text-zinc-600 dark:text-gray-400">
+            Możesz też przejrzeć <Link className="font-semibold text-green-700 underline dark:text-green-400" href="/competitions?status=finished">zakończone zawody</Link> i ich szczegóły.
+          </p>
+        )}
       </div>
     </main>
   );
