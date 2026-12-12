@@ -2359,12 +2359,12 @@ function OrganizerContent() {
             )}
 
             {!isTrainingForm && <p className="mb-5 text-sm text-gray-300">Po wypełnieniu sekcji zwiń ją i zapisz. Przycisk „{editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}” zapisuje cały formularz i zamyka go.</p>}
-            <fieldset disabled={loading}>
+            <fieldset disabled={loading} className="min-w-0">
             <section className="mb-8 overflow-hidden rounded-2xl border-2 border-emerald-800 bg-zinc-950">
               {!isTrainingForm && <button type="button" aria-expanded={eventDetailsOpen} onClick={() => { setEventDetailsOpen(!eventDetailsOpen); setSectionSaveStatus(null); }} className="flex w-full items-center justify-between gap-4 bg-emerald-950/60 px-6 py-4 text-left font-bold text-white hover:bg-emerald-900/60">
                 <span className="truncate">Dane zawodów{name ? ` — ${name}` : ""}</span><span aria-hidden="true">{eventDetailsOpen ? "−" : "+"}</span>
               </button>}
-            <div hidden={!isTrainingForm && !eventDetailsOpen} className="space-y-4 p-6">
+            <div hidden={!isTrainingForm && !eventDetailsOpen} className="space-y-4 p-4 sm:p-6">
 
               <input
                 id="competition-name"
@@ -2387,7 +2387,7 @@ function OrganizerContent() {
                 aria-label={eventLabels.dateAria}
                 aria-invalid={!hasText(date)}
                 required
-                className={requiredFieldClass(hasText(date))}
+                className={`${requiredFieldClass(hasText(date))} block min-w-0 max-w-full`}
               />
 
               {isTrainingForm ? (
@@ -2600,7 +2600,7 @@ function OrganizerContent() {
                     onChange={(event) => setRegistrationDeadline(event.target.value)}
                     aria-invalid={!isFutureDateTimeLocal(registrationDeadline)}
                     required
-                    className={requiredFieldClass(isFutureDateTimeLocal(registrationDeadline))}
+                    className={`${requiredFieldClass(isFutureDateTimeLocal(registrationDeadline))} block min-w-0 max-w-full`}
                   />
                 </label>
               )}
