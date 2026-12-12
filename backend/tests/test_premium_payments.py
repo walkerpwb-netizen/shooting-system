@@ -218,6 +218,26 @@ class PremiumPaymentTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 404)
         self.assertEqual(endpoint(order_id, user=self.admin, db=self.db)["status"], "pending")
 
+    def test_paid_order_list_requires_auth_and_excludes_other_users_and_test_orders(self):
+        paid_id = self.checkout()["order_id"]
+        process_itn(self.notification(paid_id), self.db, production_config())
+        pending_id = self.checkout()["order_id"]
+        foreign_user = User(email="other@example.test", role="user", is_active=1)
+        self.db.add(foreign_user)
+        self.db.commit()
+        foreign_id = self.checkout(user=foreign_user)["order_id"]
+        foreign = self.db.get(PremiumOrder, foreign_id)
+        foreign.status = "paid"
+        self.db.commit()
+        self.assertEqual(self.request("GET", "/premium/orders")[0], 401)
+        code, payload = self.request("GET", "/premium/orders", authorized=True)
+        self.assertEqual(code, 200)
+        self.assertEqual([item["id"] for item in json.loads(payload)], [paid_id])
+        self.db.get(PremiumOrder, paid_id).environment = "test"
+        self.db.commit()
+        self.assertEqual(json.loads(self.request("GET", "/premium/orders", authorized=True)[1]), [])
+        self.assertNotEqual(pending_id, paid_id)
+
     def test_confirmation_exposes_verified_renewal_dates_without_private_contract(self):
         order_id = self.checkout()["order_id"]
         process_itn(self.notification(order_id), self.db, production_config())

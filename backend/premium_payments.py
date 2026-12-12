@@ -270,6 +270,13 @@ def build_premium_router(get_db, get_current_user, get_prices, is_admin):
     def checkout(data: CheckoutData, user=Depends(get_current_user), db=Depends(get_db)):
         return create_production_order(data, user, db, get_prices)
 
+    @router.get("/orders")
+    def paid_orders(user=Depends(get_current_user), db=Depends(get_db)):
+        orders = db.query(PremiumOrder).filter_by(user_id=user.id, environment="production", status="paid").order_by(PremiumOrder.created_at.desc()).limit(50).all()
+        return [{k: getattr(order, k) for k in (
+            "id", "package", "period", "duration_days", "paid_at", "service_starts_at", "service_ends_at",
+            "refunded_at", "refund_requested_at")} for order in orders]
+
     @router.get("/orders/{order_id}")
     def order_status(order_id: str, user=Depends(get_current_user), db=Depends(get_db)):
         order = db.query(PremiumOrder).filter_by(id=order_id, user_id=user.id, environment="production").first()

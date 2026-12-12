@@ -2,6 +2,7 @@ import { createPageMetadata } from "@/lib/page-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import AutopayPaymentInfo from "@/components/AutopayPaymentInfo";
+import MyPremium from "./MyPremium";
 import { getPremiumData, PAYMENT_MAINTENANCE_MESSAGE, premiumOfferDetails, premiumPackageNames, premiumPrice, type PremiumCommerce, type PremiumPrices } from "@/lib/premiumCommerce";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ export default async function PremiumPage() {
         <p className="text-sm font-bold uppercase tracking-widest text-emerald-300">System Strzelecki Premium</p>
         <h1 className="mt-4 text-4xl font-black sm:text-6xl">Więcej możliwości.<br />Twój pakiet Premium.</h1>
         <p className="mt-6 max-w-3xl text-lg leading-8 text-green-100">Rozwijaj swoją pasję strzelecką lub publikuj więcej zawodów i szkoleń. Wybierz dostęp Premium dla strzelca, jednorazową dodatkową publikację albo roczny pakiet organizatora bez limitu. Bez automatycznego odnawiania.</p>
+        <MyPremium />
         <div className="mt-8 rounded-2xl border border-amber-300/40 bg-amber-300/10 p-5 text-amber-100" role="status">
           {unavailable ? <strong>{commerce?.payment_unavailable_message || PAYMENT_MAINTENANCE_MESSAGE}</strong> : <><strong>Wybierz Premium i kup dostęp przez Autopay.</strong> Dotychczas przyznane okresy Premium pozostają ważne. Zakup przed końcem obecnego dostępu przedłuża go o wybrany okres.</>}
         </div>
