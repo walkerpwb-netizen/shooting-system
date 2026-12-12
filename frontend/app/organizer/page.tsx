@@ -303,6 +303,13 @@ function requiredFieldClass(isValid: boolean) {
   }`;
 }
 
+function displayDateInput(value: string) {
+  if (!value) return "Wybierz datę";
+  const [datePart, timePart] = value.split("T");
+  const [year, month, day] = datePart.split("-");
+  return `${day}.${month}.${year}${timePart ? `, ${timePart}` : ""}`;
+}
+
 function optionalNumberFieldClass(value: string) {
   if (!hasText(value)) {
     return "w-full border border-zinc-700 bg-zinc-800 p-4 rounded-xl text-white outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-500/20";
@@ -731,12 +738,10 @@ function OrganizerContent() {
     submitCreate: isTrainingForm ? "Utwórz szkolenie" : "Utwórz zawody",
     namePlaceholder: isTrainingForm ? "Nazwa szkolenia *" : "Nazwa zawodów *",
     dateAria: isTrainingForm ? "Data szkolenia" : "Data zawodów",
-    locationPlaceholder: isTrainingForm
-      ? "Podaj nazwę strzelnicy lub miejsca szkolenia *"
-      : "Podaj nazwę Strzelnicy gdzie odbywają się zawody *",
+    locationPlaceholder: isTrainingForm ? "Miejsce szkolenia *" : "Nazwa strzelnicy *",
     pricePlaceholder: isTrainingForm
       ? "Cena za szkolenie"
-      : "Podaj koszt udziału w całych zawodach lub pozostaw puste, jeśli pobierasz opłatę za poszczególne konkurencje",
+      : "Cena za całe zawody",
   };
   const authSnapshot = useSyncExternalStore(
     subscribeToAuthChange,
@@ -2377,18 +2382,23 @@ function OrganizerContent() {
                 className={requiredFieldClass(hasText(name))}
               />
 
-              <input
-                id="competition-date"
-                type="date"
-                min={testMode ? new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(testClock)) : undefined}
-                max={testMode ? new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(testClock + 48 * 60 * 60 * 1000)) : undefined}
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                aria-label={eventLabels.dateAria}
-                aria-invalid={!hasText(date)}
-                required
-                className={`${requiredFieldClass(hasText(date))} block min-w-0 max-w-full`}
-              />
+              <div>
+                <label htmlFor="competition-date" className="mb-2 block text-sm font-semibold text-white">{eventLabels.dateAria} *</label>
+                <div className={`relative overflow-hidden ${requiredFieldClass(hasText(date))} focus-within:ring-2 focus-within:ring-emerald-500/30`}>
+                  <span aria-hidden="true" className={`flex items-center justify-between gap-2 ${date ? "" : "text-gray-400"}`}><span>{displayDateInput(date)}</span><span>📅</span></span>
+                  <input
+                    id="competition-date"
+                    type="date"
+                    min={testMode ? new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(testClock)) : undefined}
+                    max={testMode ? new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(testClock + 48 * 60 * 60 * 1000)) : undefined}
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    aria-invalid={!hasText(date)}
+                    required
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </div>
+              </div>
 
               {isTrainingForm ? (
                 <input id="competition-location" type="text" placeholder={eventLabels.locationPlaceholder}
@@ -2399,7 +2409,7 @@ function OrganizerContent() {
                   <label htmlFor="competition-location" className="block font-semibold">Strzelnica *</label>
                   <div className="relative">
                     <input id="competition-location" type="text" value={rangeSearch}
-                      placeholder="Wpisz nazwę lub adres strzelnicy"
+                      placeholder="Nazwa lub adres"
                       role="combobox" aria-autocomplete="list" aria-controls="range-suggestions"
                       aria-expanded={rangeSuggestionsOpen && matchingRanges.length > 0}
                       aria-activedescendant={rangeSuggestionsOpen && matchingRanges[activeRangeIndex] ? `range-option-${matchingRanges[activeRangeIndex].id}` : undefined}
@@ -2589,20 +2599,23 @@ function OrganizerContent() {
               </label>
 
               {useRegistrationDeadline && (
-                <label>
-                  <span className="mb-2 block text-sm font-semibold text-white">
+                <div>
+                  <label htmlFor="competition-registration-deadline" className="mb-2 block text-sm font-semibold text-white">
                     Data i godzina końca zapisów *
-                  </span>
-                  <input
+                  </label>
+                  <div className={`relative overflow-hidden ${requiredFieldClass(isFutureDateTimeLocal(registrationDeadline))} focus-within:ring-2 focus-within:ring-emerald-500/30`}>
+                    <span aria-hidden="true" className={`flex items-center justify-between gap-2 ${registrationDeadline ? "" : "text-gray-400"}`}><span>{registrationDeadline ? displayDateInput(registrationDeadline) : "Wybierz datę i godzinę"}</span><span>📅</span></span>
+                    <input
                     id="competition-registration-deadline"
                     type="datetime-local"
                     value={registrationDeadline}
                     onChange={(event) => setRegistrationDeadline(event.target.value)}
                     aria-invalid={!isFutureDateTimeLocal(registrationDeadline)}
                     required
-                    className={`${requiredFieldClass(isFutureDateTimeLocal(registrationDeadline))} block min-w-0 max-w-full`}
-                  />
-                </label>
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </div>
+                </div>
               )}
 
               {useRegistrationDeadline && (
@@ -2629,7 +2642,7 @@ function OrganizerContent() {
                       type="number"
                       min="1"
                       step="1"
-                      placeholder={isTrainingForm ? "Minimalna liczba uczestników *" : "Minimalna liczba zawodników *"}
+                      placeholder="Minimalna liczba osób *"
                       value={minParticipants}
                       onChange={(event) => setMinParticipants(event.target.value)}
                       aria-invalid={!isPositiveNumber(minParticipants)}
@@ -2771,7 +2784,7 @@ function OrganizerContent() {
                   type="number"
                   min="1"
                   step="1"
-                  placeholder={isTrainingForm ? "Maksymalna liczba uczestników *" : "Maksymalna liczba zawodników *"}
+                  placeholder="Maksymalna liczba osób *"
                   value={participantLimit}
                   onChange={(e) => setParticipantLimit(e.target.value)}
                   aria-invalid={!isPositiveNumber(participantLimit)}
@@ -2790,6 +2803,7 @@ function OrganizerContent() {
                 onChange={(e) => setEntryFee(e.target.value)}
                 className={optionalNumberFieldClass(entryFee)}
               />
+              {!isTrainingForm && <p className="text-sm text-gray-300">Pozostaw puste, jeśli opłata dotyczy poszczególnych konkurencji.</p>}
 
               {!isTrainingForm && (
               <section className="rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-white">
@@ -3695,7 +3709,7 @@ function OrganizerContent() {
                           type="number"
                           step="0.01"
                           min="0"
-                          placeholder="Podaj cenę za sztukę *"
+                            placeholder="Cena za sztukę *"
                           value={discipline.ammo_price}
                           onChange={(e) => {
 
@@ -3723,7 +3737,7 @@ function OrganizerContent() {
                             type="number"
                             step="0.01"
                             min="0"
-                            placeholder="Podaj cenę za 1 rzutek *"
+                            placeholder="Cena za rzutek *"
                             value={discipline.clay_price}
                             onChange={(e) => {
 
@@ -3755,7 +3769,7 @@ function OrganizerContent() {
                             type="number"
                             step="0.01"
                             min="0"
-                            placeholder="podaj cenę dołączenia do konkurencji *"
+                            placeholder="Cena konkurencji *"
                             value={discipline.entry_fee}
                             onChange={(e) => {
 
@@ -3809,7 +3823,7 @@ function OrganizerContent() {
                             type="number"
                             min="1"
                             step="1"
-                            placeholder="Podaj liczbę wszystkich strzałów *"
+                            placeholder="Liczba strzałów *"
                             value={
                               discipline.shots_count === 0
                                 ? ""
