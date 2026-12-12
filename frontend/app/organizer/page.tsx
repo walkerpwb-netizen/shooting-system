@@ -688,6 +688,8 @@ function OrganizerContent() {
   const [message, setMessage] = useState("");
   const [premiumPublicationDialog, setPremiumPublicationDialog] = useState("");
   const [disciplines, setDisciplines] = useState<Discipline[]>([]);
+  const [eventDetailsOpen, setEventDetailsOpen] = useState(true);
+  const [disciplineOpen, setDisciplineOpen] = useState<boolean[]>([]);
   const [loading, setLoading] = useState(false);
   const [resultsPdfDownloadingId, setResultsPdfDownloadingId] = useState<number | null>(null);
   const [resultsExcelDownloadingId, setResultsExcelDownloadingId] = useState<number | null>(null);
@@ -860,6 +862,8 @@ function OrganizerContent() {
     setClubDiscountClubs("");
     setClubDiscountIds([]);
     setDisciplines([]);
+    setEventDetailsOpen(true);
+    setDisciplineOpen([]);
     setEditingCompetitionId(null);
     setEditingCompetitionStatus("");
     setDeletingDisciplineId(null);
@@ -926,6 +930,7 @@ function OrganizerContent() {
       ...currentDisciplines,
       createBlankDiscipline(),
     ]);
+    setDisciplineOpen((current) => [...current, true]);
     focusInvalidField(`discipline-${disciplines.length}-name`);
   }
 
@@ -935,6 +940,13 @@ function OrganizerContent() {
       return;
     }
 
+    const nextIndex = index + direction;
+    if (nextIndex < 0 || nextIndex >= disciplines.length) return;
+    setDisciplineOpen((current) => {
+      const updated = [...current];
+      [updated[index], updated[nextIndex]] = [updated[nextIndex], updated[index]];
+      return updated;
+    });
     setDisciplines((currentDisciplines) => {
       const nextIndex = index + direction;
 
@@ -1064,6 +1076,8 @@ function OrganizerContent() {
         : ""
     );
     setEditingCompetitionStatus(competitionDetails.status);
+    setEventDetailsOpen(competitionDetails.event_type === "training");
+    setDisciplineOpen((competitionDetails.disciplines || []).map(() => false));
     setDisciplines(
       canEditDisciplines
         ? (competitionDetails.disciplines || [])
@@ -1605,6 +1619,7 @@ function OrganizerContent() {
     }
 
     if (!discipline.id) {
+      setDisciplineOpen((current) => current.filter((_item, itemIndex) => itemIndex !== index));
       setDisciplines((currentDisciplines) =>
         currentDisciplines.filter((_item, itemIndex) => itemIndex !== index)
       );
@@ -1643,6 +1658,7 @@ function OrganizerContent() {
       setDisciplines((currentDisciplines) =>
         currentDisciplines.filter((item) => item.id !== discipline.id)
       );
+      setDisciplineOpen((current) => current.filter((_item, itemIndex) => itemIndex !== index));
       setMessage("Konkurencja usunięta ✅");
       fetchOrganizerCompetitions();
     } catch (error) {
@@ -1801,7 +1817,8 @@ function OrganizerContent() {
     );
   }
 
-  function getFirstInvalidFieldId() {
+  function getFirstInvalidFieldId(scope: "all" | "event" | number = "all") {
+    if (scope === "all" || scope === "event") {
     if (!hasText(name)) {
       return "competition-name";
     }
@@ -1846,11 +1863,13 @@ function OrganizerContent() {
       return "competition-club-discount-clubs";
     }
 
-    if (isTrainingForm) {
+    }
+    if (isTrainingForm || scope === "event") {
       return "";
     }
 
     for (let index = 0; index < disciplines.length; index += 1) {
+      if (typeof scope === "number" && scope !== index) continue;
       const discipline = disciplines[index];
       const clayDiscipline = isClayDiscipline(discipline);
       const dynamicStageDiscipline = isDynamicStageDiscipline(discipline);
@@ -1933,6 +1952,12 @@ function OrganizerContent() {
   }
 
   function focusInvalidField(fieldId: string) {
+    const disciplineIndex = /^discipline-(\d+)-/.exec(fieldId);
+    if (disciplineIndex) {
+      setDisciplineOpen((current) => current.map((open, index) => index === Number(disciplineIndex[1]) ? true : open));
+    } else {
+      setEventDetailsOpen(true);
+    }
     window.requestAnimationFrame(() => {
       const field = document.getElementById(fieldId);
 
@@ -1949,6 +1974,18 @@ function OrganizerContent() {
         field.focus({ preventScroll: true });
       }, 350);
     });
+  }
+
+  function finishSection(scope: "event" | number) {
+    const invalidField = getFirstInvalidFieldId(scope);
+    if (invalidField) {
+      setMessage("Uzupełnij pole podświetlone na czerwono ❌");
+      focusInvalidField(invalidField);
+      return;
+    }
+    setMessage("");
+    if (scope === "event") setEventDetailsOpen(false);
+    else setDisciplineOpen((current) => current.map((open, index) => index === scope ? false : open));
   }
 
   async function handleSaveCompetition() {
@@ -2291,7 +2328,12 @@ function OrganizerContent() {
               </p>
             )}
 
-            <div className="space-y-4 mb-10">
+            {!isTrainingForm && <p className="mb-5 text-sm text-gray-300">Po wypełnieniu sekcji możesz ją zwinąć. Wszystkie dane zostaną zapisane po wybraniu przycisku „{editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}”.</p>}
+            <section className="mb-8 overflow-hidden rounded-2xl border-2 border-emerald-800 bg-zinc-950">
+              {!isTrainingForm && <button type="button" aria-expanded={eventDetailsOpen} onClick={() => setEventDetailsOpen(!eventDetailsOpen)} className="flex w-full items-center justify-between gap-4 bg-emerald-950/60 px-6 py-4 text-left font-bold text-white hover:bg-emerald-900/60">
+                <span className="truncate">Dane zawodów{name ? ` — ${name}` : ""}</span><span aria-hidden="true">{eventDetailsOpen ? "−" : "+"}</span>
+              </button>}
+            <div hidden={!isTrainingForm && !eventDetailsOpen} className="space-y-4 p-6">
 
               <input
                 id="competition-name"
@@ -2807,10 +2849,13 @@ function OrganizerContent() {
               </section>
               )}
 
+              {!isTrainingForm && <button type="button" onClick={() => finishSection("event")} className="rounded-xl bg-emerald-700 px-5 py-3 font-bold text-white hover:bg-emerald-600">Gotowe — zwiń dane zawodów</button>}
             </div>
+            </section>
 
             {!isTrainingForm && canManageDisciplines && (
               <div className="space-y-6">
+                <h3 className="border-b border-zinc-600 pb-3 text-2xl font-bold text-white">Konkurencje</h3>
 
                 {disciplines.map((discipline, index) => {
                   const trapDiscipline = isClayDiscipline(discipline);
@@ -2824,8 +2869,12 @@ function OrganizerContent() {
 
                 <div
                   key={index}
-                  className="border border-zinc-700 rounded-2xl p-6 bg-zinc-950"
+                  className="overflow-hidden rounded-2xl border border-zinc-600 bg-zinc-950"
                 >
+                  <button type="button" aria-expanded={disciplineOpen[index] ?? true} onClick={() => setDisciplineOpen((current) => current.map((open, itemIndex) => itemIndex === index ? !open : open))} className="flex w-full items-center justify-between gap-4 bg-zinc-800 px-6 py-4 text-left font-bold text-white hover:bg-zinc-700">
+                    <span className="truncate">{discipline.name || `Nowa konkurencja ${index + 1}`}</span><span aria-hidden="true">{(disciplineOpen[index] ?? true) ? "−" : "+"}</span>
+                  </button>
+                  <div hidden={!(disciplineOpen[index] ?? true)} className="p-6">
 
                   <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <h2 className="text-2xl font-bold text-white">
@@ -3777,11 +3826,14 @@ function OrganizerContent() {
                     </div>
 
                   </div>
-
+                  <button type="button" onClick={() => finishSection(index)} className="mt-6 rounded-xl bg-emerald-700 px-5 py-3 font-bold text-white hover:bg-emerald-600">Gotowe — zwiń konkurencję</button>
+                  </div>
                 </div>
 
                   );
                 })}
+
+                <button type="button" onClick={handleAddDiscipline} className="rounded-xl bg-blue-700 px-5 py-3 font-bold text-white hover:bg-blue-600">Dodaj konkurencję</button>
 
               </div>
             )}
