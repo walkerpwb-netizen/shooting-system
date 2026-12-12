@@ -10,7 +10,7 @@ export default async function AdminPage({
   searchParams,
 }: AdminPageProps) {
   const params = await searchParams;
-  const initialTab: "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "external-visits" | "codex" | "qr-scanner" | "target-photo" | "pdf-test" | "test-data" = (
+  const initialTab: "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "external-visits" | "codex" | "qr-scanner" | "target-photo" | "pdf-test" = (
     params.tab === "pzss-clubs"
     || params.tab === "competitions"
     || params.tab === "shooting-ranges"
@@ -27,7 +27,6 @@ export default async function AdminPage({
     || params.tab === "qr-scanner"
     || params.tab === "target-photo"
     || params.tab === "pdf-test"
-    || params.tab === "test-data"
   )
     ? params.tab
     : "users";

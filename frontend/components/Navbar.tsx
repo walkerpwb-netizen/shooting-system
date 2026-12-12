@@ -1336,14 +1336,6 @@ export default function Navbar() {
                     >
                       PDF testowy
                     </Link>
-
-                    <Link
-                      href="/admin?tab=test-data"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block py-2"
-                    >
-                      Test danych
-                    </Link>
                   </div>
                 </>
               )}
@@ -1522,13 +1514,6 @@ export default function Navbar() {
             className="ui-button min-w-0 bg-zinc-800 hover:bg-zinc-700 px-4 py-2 rounded-lg text-center transition"
           >
             PDF testowy
-          </Link>
-
-          <Link
-            href="/admin?tab=test-data"
-            className="ui-button min-w-0 bg-zinc-800 hover:bg-zinc-700 px-4 py-2 rounded-lg text-center transition"
-          >
-            Test danych
           </Link>
         </div>
       </nav>
