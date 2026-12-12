@@ -690,6 +690,7 @@ function OrganizerContent() {
   const [disciplines, setDisciplines] = useState<Discipline[]>([]);
   const [eventDetailsOpen, setEventDetailsOpen] = useState(true);
   const [disciplineOpen, setDisciplineOpen] = useState<boolean[]>([]);
+  const [sectionSaveStatus, setSectionSaveStatus] = useState<{ scope: "event" | number; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [resultsPdfDownloadingId, setResultsPdfDownloadingId] = useState<number | null>(null);
   const [resultsExcelDownloadingId, setResultsExcelDownloadingId] = useState<number | null>(null);
@@ -864,6 +865,7 @@ function OrganizerContent() {
     setDisciplines([]);
     setEventDetailsOpen(true);
     setDisciplineOpen([]);
+    setSectionSaveStatus(null);
     setEditingCompetitionId(null);
     setEditingCompetitionStatus("");
     setDeletingDisciplineId(null);
@@ -926,6 +928,7 @@ function OrganizerContent() {
       return;
     }
 
+    setSectionSaveStatus(null);
     setDisciplines((currentDisciplines) => [
       ...currentDisciplines,
       createBlankDiscipline(),
@@ -942,6 +945,7 @@ function OrganizerContent() {
 
     const nextIndex = index + direction;
     if (nextIndex < 0 || nextIndex >= disciplines.length) return;
+    setSectionSaveStatus(null);
     setDisciplineOpen((current) => {
       const updated = [...current];
       [updated[index], updated[nextIndex]] = [updated[nextIndex], updated[index]];
@@ -1613,6 +1617,7 @@ function OrganizerContent() {
     discipline: Discipline,
     index: number
   ) {
+    setSectionSaveStatus(null);
     if (!canManageDisciplines) {
       setMessage("Konkurencje można usuwać tylko przed publikacją zawodów ❌");
       return;
@@ -1977,6 +1982,7 @@ function OrganizerContent() {
   }
 
   function finishSection(scope: "event" | number) {
+    setSectionSaveStatus(null);
     const invalidField = getFirstInvalidFieldId(scope);
     if (invalidField) {
       setMessage("Uzupełnij pole podświetlone na czerwono ❌");
@@ -1988,13 +1994,15 @@ function OrganizerContent() {
     else setDisciplineOpen((current) => current.map((open, index) => index === scope ? false : open));
   }
 
-  async function handleSaveCompetition() {
+  async function handleSaveCompetition(scope: "all" | "event" | number = "all") {
     setMessage("");
+    setSectionSaveStatus(null);
 
-    const firstInvalidFieldId = getFirstInvalidFieldId();
+    const firstInvalidFieldId = getFirstInvalidFieldId("event") || (typeof scope === "number" ? getFirstInvalidFieldId(scope) : scope === "all" ? getFirstInvalidFieldId() : "");
 
     if (firstInvalidFieldId) {
       setMessage("Uzupełnij pole podświetlone na czerwono ❌");
+      if (scope !== "all") setSectionSaveStatus({ scope, text: "Uzupełnij wymagane pola przed zapisem." });
       focusInvalidField(firstInvalidFieldId);
       return;
     }
@@ -2064,13 +2072,20 @@ function OrganizerContent() {
 
       if (!response.ok) {
         setMessage(data.detail || "Błąd ❌");
+        if (scope !== "all") setSectionSaveStatus({ scope, text: data.detail || "Nie udało się zapisać danych." });
         return;
       }
 
-      const competitionId = data.competition_id;
+      const competitionId = data.competition_id ?? editingCompetitionId;
+      if (!competitionId) throw new Error("Brak identyfikatora zapisanych zawodów");
+      if (!editingCompetitionId) {
+        setEditingCompetitionId(competitionId);
+        setEditingCompetitionStatus("draft");
+      }
 
-      if (!isTrainingForm && canManageDisciplines && disciplines.length > 0) {
+      if (scope !== "event" && !isTrainingForm && canManageDisciplines && disciplines.length > 0) {
         for (const [disciplineIndex, discipline] of disciplines.entries()) {
+          if (typeof scope === "number" && scope !== disciplineIndex) continue;
           const disciplineEndpoint = discipline.id
             ? organizerApiUrl(`/competitions/${competitionId}/disciplines/${discipline.id}`)
             : organizerApiUrl(`/competitions/${competitionId}/disciplines`);
@@ -2155,6 +2170,7 @@ function OrganizerContent() {
 
           if (!disciplineResponse.ok) {
             const disciplineData = await disciplineResponse.json().catch(() => null);
+            if (scope !== "all") setSectionSaveStatus({ scope, text: disciplineData?.detail || "Nie udało się zapisać konkurencji." });
             setMessage(
               disciplineData?.detail
                 ? `Zawody zapisane, ale nie udało się zapisać konkurencji: ${disciplineData.detail} ❌`
@@ -2162,9 +2178,20 @@ function OrganizerContent() {
             );
             return;
           }
+          if (!discipline.id) {
+            const disciplineData = await disciplineResponse.json();
+            if (!disciplineData.discipline_id) throw new Error("Brak identyfikatora zapisanej konkurencji");
+            setDisciplines((current) => current.map((item, index) => index === disciplineIndex ? { ...item, id: disciplineData.discipline_id } : item));
+          }
         }
       }
 
+      if (scope !== "all") {
+        setSectionSaveStatus({ scope, text: "Zapisano ✓" });
+        setMessage("");
+        void fetchOrganizerCompetitions();
+        return;
+      }
       setMessage(
         editingCompetitionId
           ? "Zawody zaktualizowane ✅"
@@ -2178,6 +2205,7 @@ function OrganizerContent() {
       console.error(error);
 
       setMessage("Błąd połączenia z serwerem ❌");
+      if (scope !== "all") setSectionSaveStatus({ scope, text: "Błąd zapisu. Spróbuj ponownie." });
     } finally {
       setLoading(false);
     }
@@ -2238,6 +2266,7 @@ function OrganizerContent() {
             <button
               type="button"
               onClick={() => handleToggleForm("competition")}
+              disabled={loading}
               className="ui-button w-full md:w-auto bg-green-700 hover:bg-green-600 text-white px-6 py-4 rounded-2xl font-bold transition"
             >
               {showCreateForm
@@ -2249,6 +2278,7 @@ function OrganizerContent() {
               <button
                 type="button"
                 onClick={handleAddDiscipline}
+                disabled={loading}
                 className="ui-button w-full md:w-auto bg-blue-700 hover:bg-blue-600 text-white px-6 py-4 rounded-2xl font-bold transition"
               >
                 Dodaj Konkurencję
@@ -2258,7 +2288,7 @@ function OrganizerContent() {
             {showCreateForm && !isTrainingForm && (
               <button
                 type="button"
-                onClick={handleSaveCompetition}
+                onClick={() => handleSaveCompetition()}
                 disabled={loading}
                 className="ui-button w-full md:w-auto bg-green-700 hover:bg-green-600 disabled:opacity-50 text-white px-6 py-4 rounded-2xl font-bold transition"
               >
@@ -2328,9 +2358,10 @@ function OrganizerContent() {
               </p>
             )}
 
-            {!isTrainingForm && <p className="mb-5 text-sm text-gray-300">Po wypełnieniu sekcji możesz ją zwinąć. Wszystkie dane zostaną zapisane po wybraniu przycisku „{editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}”.</p>}
+            {!isTrainingForm && <p className="mb-5 text-sm text-gray-300">Po wypełnieniu sekcji zwiń ją i zapisz. Przycisk „{editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}” zapisuje cały formularz i zamyka go.</p>}
+            <fieldset disabled={loading}>
             <section className="mb-8 overflow-hidden rounded-2xl border-2 border-emerald-800 bg-zinc-950">
-              {!isTrainingForm && <button type="button" aria-expanded={eventDetailsOpen} onClick={() => setEventDetailsOpen(!eventDetailsOpen)} className="flex w-full items-center justify-between gap-4 bg-emerald-950/60 px-6 py-4 text-left font-bold text-white hover:bg-emerald-900/60">
+              {!isTrainingForm && <button type="button" aria-expanded={eventDetailsOpen} onClick={() => { setEventDetailsOpen(!eventDetailsOpen); setSectionSaveStatus(null); }} className="flex w-full items-center justify-between gap-4 bg-emerald-950/60 px-6 py-4 text-left font-bold text-white hover:bg-emerald-900/60">
                 <span className="truncate">Dane zawodów{name ? ` — ${name}` : ""}</span><span aria-hidden="true">{eventDetailsOpen ? "−" : "+"}</span>
               </button>}
             <div hidden={!isTrainingForm && !eventDetailsOpen} className="space-y-4 p-6">
@@ -2851,6 +2882,7 @@ function OrganizerContent() {
 
               {!isTrainingForm && <button type="button" onClick={() => finishSection("event")} className="rounded-xl bg-emerald-700 px-5 py-3 font-bold text-white hover:bg-emerald-600">Gotowe — zwiń dane zawodów</button>}
             </div>
+              {!isTrainingForm && !eventDetailsOpen && <div className="flex items-center gap-3 px-6 py-3"><button type="button" onClick={() => handleSaveCompetition("event")} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-600">Zapisz</button>{sectionSaveStatus?.scope === "event" && <span role="status" className="text-sm text-gray-200">{sectionSaveStatus.text}</span>}</div>}
             </section>
 
             {!isTrainingForm && canManageDisciplines && (
@@ -2871,7 +2903,7 @@ function OrganizerContent() {
                   key={index}
                   className="overflow-hidden rounded-2xl border border-zinc-600 bg-zinc-950"
                 >
-                  <button type="button" aria-expanded={disciplineOpen[index] ?? true} onClick={() => setDisciplineOpen((current) => current.map((open, itemIndex) => itemIndex === index ? !open : open))} className="flex w-full items-center justify-between gap-4 bg-zinc-800 px-6 py-4 text-left font-bold text-white hover:bg-zinc-700">
+                  <button type="button" aria-expanded={disciplineOpen[index] ?? true} onClick={() => { setDisciplineOpen((current) => current.map((open, itemIndex) => itemIndex === index ? !open : open)); setSectionSaveStatus(null); }} className="flex w-full items-center justify-between gap-4 bg-zinc-800 px-6 py-4 text-left font-bold text-white hover:bg-zinc-700">
                     <span className="truncate">{discipline.name || `Nowa konkurencja ${index + 1}`}</span><span aria-hidden="true">{(disciplineOpen[index] ?? true) ? "−" : "+"}</span>
                   </button>
                   <div hidden={!(disciplineOpen[index] ?? true)} className="p-6">
@@ -3828,6 +3860,7 @@ function OrganizerContent() {
                   </div>
                   <button type="button" onClick={() => finishSection(index)} className="mt-6 rounded-xl bg-emerald-700 px-5 py-3 font-bold text-white hover:bg-emerald-600">Gotowe — zwiń konkurencję</button>
                   </div>
+                  {!(disciplineOpen[index] ?? true) && <div className="flex items-center gap-3 px-6 py-3"><button type="button" onClick={() => handleSaveCompetition(index)} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-600">Zapisz</button>{sectionSaveStatus?.scope === index && <span role="status" className="text-sm text-gray-200">{sectionSaveStatus.text}</span>}</div>}
                 </div>
 
                   );
@@ -3839,7 +3872,7 @@ function OrganizerContent() {
             )}
 
             {isTrainingForm && <button
-              onClick={handleSaveCompetition}
+              onClick={() => handleSaveCompetition()}
               disabled={loading}
               className="w-full mt-4 bg-green-700 hover:bg-green-600 disabled:opacity-50 text-white py-4 rounded-xl font-bold transition"
             >
@@ -3849,6 +3882,7 @@ function OrganizerContent() {
                   ? "Zapisz zmiany"
                   : eventLabels.submitCreate}
             </button>}
+            </fieldset>
 
             {isTrainingForm && message && (
               <p className="text-center text-white font-medium mt-4">
