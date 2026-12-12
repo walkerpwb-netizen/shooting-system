@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 
 import { apiUrl } from "@/lib/api";
 import PzssOfficialsDialog, { type PzssOfficials } from "@/components/PzssOfficialsDialog";
-import { getAccessToken, isAdmin } from "@/lib/auth";
+import { authFetch, getAccessToken, isAdmin } from "@/lib/auth";
 import { notifyShootingRangeSubmissionsChange } from "@/lib/shootingRangeNotifications";
 import { normalizeWebsiteUrl, openMapOnMac } from "@/lib/directoryLinks";
 import QrCodeScanner from "@/components/QrCodeScanner";
@@ -220,6 +220,11 @@ type MonitoringLog = {
   modified_at: string;
 };
 
+const availabilityLabels: Record<string, string> = {
+  healthy: "dostępna", outage: "problem", maintenance: "tryb serwisowy",
+  transition: "zmiana stanu", unknown: "nieznany",
+};
+
 type AdReportSlotTotal = {
   slot: string;
   label: string;
@@ -280,6 +285,9 @@ type MonitoringData = {
   backups: {
     directory: string;
     count: number;
+    ok: boolean;
+    age_seconds: number | null;
+    last_result: string;
     latest: {
       name: string;
       path: string;
@@ -287,6 +295,10 @@ type MonitoringData = {
       modified_at: string;
     } | null;
   };
+  availability: { phase: string; observed_at: string; age_seconds: number | null; stale: boolean; run_url: string };
+  test_events: { configured: boolean; database_ok: boolean; cleanup_running: boolean; last_success: string; last_failure: string; cleanup_failed: boolean; ok: boolean };
+  workers: { name: string; running: boolean }[];
+  backend_logs_available: boolean;
   logs: MonitoringLog[];
   recent_logs: Record<string, string[]>;
 };
@@ -604,6 +616,28 @@ export default function AdminClient({
       window.clearInterval(intervalId);
     };
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== "monitoring") return;
+    const controller = new AbortController();
+    let busy = false;
+    async function refresh() {
+      if (busy || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const response = await authFetch(apiUrl("/admin/monitoring"), { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Nie udało się odświeżyć monitoringu.");
+        const data = await response.json();
+        if (!controller.signal.aborted) setMonitoring(data);
+      } catch (error) {
+        if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Błąd monitoringu.");
+      } finally { busy = false; }
+    }
+    const timer = window.setInterval(() => void refresh(), 60000);
+    const onVisibility = () => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
+  }, [activeTab]);
 
   useEffect(() => {
     if (!isAdmin()) {
@@ -4703,7 +4737,7 @@ export default function AdminClient({
                   </h2>
 
                   <p className="text-gray-400">
-                    Stan usług, bazy danych, backupów i najważniejszych logów produkcyjnych.
+                    Stan usług, bazy danych, kopii i logów. Dane odświeżają się co minutę, gdy karta jest widoczna.
                   </p>
                 </div>
 
@@ -4790,7 +4824,7 @@ export default function AdminClient({
                     </p>
 
                     <p className={`mt-2 text-3xl font-bold ${
-                      monitoring.backups.latest
+                      monitoring.backups.ok
                         ? "text-green-400"
                         : "text-red-400"
                     }`}>
@@ -4802,7 +4836,33 @@ export default function AdminClient({
                         ? formatDateTime(monitoring.backups.latest.modified_at)
                         : "brak"}
                     </p>
+                    <p className="mt-1 text-sm text-gray-400">Ostatnie zadanie: {monitoring.backups.last_result || "nieznany"}. Kopia starsza niż 36 godzin wymaga sprawdzenia.</p>
                   </div>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+                    <h3 className="text-xl font-bold">Zewnętrzna dostępność</h3>
+                    <p className="mt-2">Ostatni wynik: <strong className={monitoring.availability.phase === "healthy" && !monitoring.availability.stale ? "text-green-400" : "text-yellow-300"}>{availabilityLabels[monitoring.availability.phase] || "nieznany"}</strong></p>
+                    <p className="mt-2 text-sm text-gray-300">Ostatnia próbka: {monitoring.availability.observed_at ? formatDateTime(monitoring.availability.observed_at) : "brak"}{monitoring.availability.stale ? " — nieaktualna lub niedostępna" : ""}. Sonda działa poza serwerem, nie wysyła alertów.</p>
+                    {monitoring.availability.run_url && <a className="mt-2 inline-block text-emerald-200 underline" href={monitoring.availability.run_url} target="_blank" rel="noreferrer">Szczegóły pomiaru w GitHub Actions</a>}
+                  </section>
+                  <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+                    <h3 className="text-xl font-bold">Tryb testowy organizatora</h3>
+                    <p className="mt-2">Baza testowa: <strong className={monitoring.test_events.database_ok ? "text-green-400" : "text-yellow-300"}>{monitoring.test_events.database_ok ? "dostępna" : monitoring.test_events.configured ? "niedostępna" : "nieskonfigurowana"}</strong></p>
+                    <p className="mt-1">Czyszczenie: <strong className={monitoring.test_events.ok ? "text-green-400" : "text-yellow-300"}>{monitoring.test_events.cleanup_failed ? "ostatnia próba nieudana" : monitoring.test_events.ok ? "działa" : "brak potwierdzenia"}</strong></p>
+                    <p className="mt-2 text-sm text-gray-300">Ostatnie poprawne czyszczenie: {monitoring.test_events.last_success ? formatDateTime(monitoring.test_events.last_success) : "brak"}</p>
+                  </section>
+                  <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+                    <h3 className="text-xl font-bold">Zadania w tle</h3>
+                    <p className="mt-2 text-sm text-gray-300">Status informuje, czy zadanie działa; nie potwierdza powodzenia każdej operacji.</p>
+                    <ul className="mt-2 space-y-1">{monitoring.workers.map(worker => <li key={worker.name}>{worker.name}: <strong className={worker.running ? "text-green-400" : "text-yellow-300"}>{worker.running ? "uruchomione" : "niedostępne"}</strong></li>)}</ul>
+                  </section>
+                  <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+                    <h3 className="text-xl font-bold">Płatności i Autopay</h3>
+                    <p className="mt-2 text-sm text-gray-300">Status płatności, limitów, zwrotów i konfiguracji znajduje się w istniejących zakładkach.</p>
+                    <div className="mt-3 flex flex-wrap gap-4"><Link className="text-emerald-200 underline" href="/admin?tab=payments">Wpłaty i transakcje</Link><Link className="text-emerald-200 underline" href="/admin?tab=autopay">Konfiguracja Autopay i poczta</Link></div>
+                  </section>
                 </div>
 
                 <section className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -4925,7 +4985,7 @@ export default function AdminClient({
 
                         {lines.length === 0 ? (
                           <p className="text-gray-500">
-                            Brak wpisów.
+                            {name === "Backend — błędy" && !monitoring.backend_logs_available ? "Nie udało się odczytać logów backendu." : "Brak wpisów."}
                           </p>
                         ) : (
                           <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs leading-5 text-gray-300">

@@ -10,6 +10,7 @@ class TestEventCleanupLoopTests(unittest.IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         succeeded = asyncio.Event()
         attempts = []
+        state = {}
 
         def cleanup(primary, isolated):
             attempts.append((primary, isolated))
@@ -19,15 +20,22 @@ class TestEventCleanupLoopTests(unittest.IsolatedAsyncioTestCase):
             return 0
 
         with patch("test_event_cleanup.cleanup_once", side_effect=cleanup), self.assertLogs("test_event_cleanup", level="ERROR"):
-            task = asyncio.create_task(cleanup_loop("primary", "isolated", interval=0.01))
+            task = asyncio.create_task(cleanup_loop("primary", "isolated", interval=0.01, state=state))
             try:
                 await asyncio.wait_for(succeeded.wait(), timeout=2)
+                async def wait_for_record():
+                    while not state.get("last_success"):
+                        await asyncio.sleep(0.001)
+                await asyncio.wait_for(wait_for_record(), timeout=2)
             finally:
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
         self.assertGreaterEqual(len(attempts), 2)
         self.assertEqual(attempts[0], ("primary", "isolated"))
+        self.assertFalse(state["failed"])
+        self.assertTrue(state["last_failure"])
+        self.assertTrue(state["last_success"])
 
     async def test_rejects_invalid_interval(self):
         with self.assertRaises(ValueError):

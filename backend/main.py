@@ -247,7 +247,8 @@ async def start_test_event_cleanup():
         logging.getLogger(__name__).exception("Test-event cleanup disabled: database configuration or schema is invalid")
         return
     app.state.test_event_engine = isolated
-    app.state.test_event_cleanup_task = asyncio.create_task(cleanup_loop(production_engine, isolated))
+    app.state.test_event_cleanup_state = {}
+    app.state.test_event_cleanup_task = asyncio.create_task(cleanup_loop(production_engine, isolated, state=app.state.test_event_cleanup_state))
     logging.getLogger(__name__).info("Test-event cleanup started")
 
 
@@ -9682,11 +9683,12 @@ def backup_status():
             ).isoformat(),
         }
 
-    return {
-        "directory": str(BACKUP_DIR),
-        "count": len(backups),
-        "latest": latest_backup,
-    }
+    age_seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(latest_backup["modified_at"])).total_seconds() if latest_backup else None
+    result = run_monitoring_command(["systemctl", "show", "shooting-postgres-backup.service", "--property=Result", "--value"])
+    last_result = result["stdout"] if result["ok"] else "unknown"
+    return {"directory": str(BACKUP_DIR), "count": len(backups), "latest": latest_backup,
+            "age_seconds": max(0, int(age_seconds)) if age_seconds is not None else None,
+            "last_result": last_result, "ok": age_seconds is not None and age_seconds <= 36 * 3600 and last_result == "success"}
 
 
 def pm2_status():
@@ -9730,13 +9732,39 @@ def pm2_status():
         })
 
     return {
-        "ok": all(
-            process["status"] == "online"
-            for process in summarized_processes
-        ),
+        "ok": any(process["name"] == "shooting-frontend" and process["status"] == "online"
+                  for process in summarized_processes),
         "processes": summarized_processes,
         "error": "",
     }
+
+
+def test_event_monitor():
+    engine = getattr(app.state, "test_event_engine", None)
+    task = getattr(app.state, "test_event_cleanup_task", None)
+    state = getattr(app.state, "test_event_cleanup_state", {})
+    status = {"configured": bool(os.getenv("TEST_EVENT_DATABASE_URL", "").strip()), "database_ok": False,
+              "cleanup_running": bool(task and not task.done()), "last_success": state.get("last_success", ""),
+              "last_failure": state.get("last_failure", ""), "cleanup_failed": state.get("failed", False)}
+    if engine:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            status["database_ok"] = True
+        except Exception:
+            pass
+    last_success = parse_iso_datetime(status["last_success"])
+    fresh = bool(last_success and datetime.now(timezone.utc) - last_success <= timedelta(seconds=60))
+    status["ok"] = bool(status["database_ok"] and status["cleanup_running"] and fresh and not status["cleanup_failed"])
+    return status
+
+
+def monitored_workers():
+    workers = []
+    for label, name in (("Zwroty Autopay", "refund_status_task"), ("Wiadomości", "meta_news_task"), ("Wizyty zewnętrzne", "external_visit_task")):
+        task = getattr(app.state, name, None)
+        workers.append({"name": label, "running": bool(task and not task.done())})
+    return workers
 
 
 def system_status(db):
@@ -9748,6 +9776,10 @@ def system_status(db):
     pm2 = pm2_status()
     disk = disk_status("/")
     backups = backup_status()
+    from availability_monitor import cached_observation
+    availability = cached_observation()
+    test_events = test_event_monitor()
+    workers = monitored_workers()
     logs = [
         file_summary(log_file)
         for log_file in MONITORED_LOG_FILES
@@ -9758,12 +9790,19 @@ def system_status(db):
         if log_file["name"] in {"Frontend error", "Nginx error"}
     }
 
+    backend_logs = run_monitoring_command(["journalctl", "-u", "shooting-backend.service", "-p", "err", "-n", "30", "--no-pager", "-o", "short-iso"], timeout=3)
+    backend_logs_available = backend_logs["ok"] and "permission" not in backend_logs["stderr"].lower()
+    recent_logs["Backend — błędy"] = backend_logs["stdout"][-4000:].splitlines() if backend_logs_available else []
+
     ok = (
         database["ok"]
         and pm2["ok"]
         and all(service["ok"] for service in services)
         and disk["used_percent"] < 90
-        and backups["count"] > 0
+        and backups["ok"]
+        and test_events["ok"]
+        and all(worker["running"] for worker in workers)
+        and availability["phase"] == "healthy" and not availability["stale"]
     )
 
     return {
@@ -9779,6 +9818,10 @@ def system_status(db):
         "pm2": pm2,
         "disk": disk,
         "backups": backups,
+        "availability": availability,
+        "test_events": test_events,
+        "workers": workers,
+        "backend_logs_available": backend_logs_available,
         "logs": logs,
         "recent_logs": recent_logs,
     }

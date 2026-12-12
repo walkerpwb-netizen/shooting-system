@@ -29,6 +29,14 @@ from payment_limits import ensure_payment_capacity, payment_limit_state
 
 
 class PaymentReportsTests(unittest.TestCase):
+    def test_next_year_warning_uses_configured_limit_not_selected_report_year(self):
+        from payment_reports import WARSAW
+        next_year = datetime.now(WARSAW).year + 1
+        with patch("payment_reports.QUARTER_LIMITS_GROSZ", {}):
+            self.assertFalse(payment_overview(self.db, 2020, "production")["next_year_limit_configured"])
+        with patch("payment_reports.QUARTER_LIMITS_GROSZ", {next_year: 100}):
+            self.assertTrue(payment_overview(self.db, 2020, "production")["next_year_limit_configured"])
+
     def make_engine(self):
         return create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 

@@ -23,7 +23,7 @@ type PaymentReport = {
   quarters: Quarter[]; fee_note: string; limit_note: string; limit_source_url: string;
   payment_guard: { year: number; quarter: number; percent: number; blocked: boolean;
     stop_at: string | null; received: string; reserved: string; remaining: string | null };
-  report_note: string; tax_source_url: string;
+  report_note: string; tax_source_url: string; next_year_limit_configured: boolean;
 };
 
 const monthNames = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"];
@@ -137,6 +137,7 @@ export default function PaymentsPanel() {
 
         <section className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-5" aria-label="Kwartalna kontrola limitu">
           <h3 className="text-xl font-bold">Kwartały {data.year} — wpłaty a limit działalności nierejestrowanej</h3>
+          {!data.next_year_limit_configured && <p role="status" className="rounded-xl border border-amber-500 bg-amber-950/40 p-4 text-amber-100"><strong>Brak skonfigurowanej reguły limitu na {currentYear + 1} rok.</strong> Od początku tego roku nowe próby płatności zostaną automatycznie zablokowane do czasu wprowadzenia zweryfikowanej reguły.</p>}
           <p className="font-semibold text-amber-100">Prowizje nie pomniejszają przychodu liczonego do limitu.</p>
           <p className="leading-7 text-zinc-300">{data.limit_note}</p>
           {data.payment_guard && <div className="space-y-2 rounded-xl border border-amber-500/60 bg-amber-950/30 p-4" aria-label="Automatyczna blokada nowych wpłat">

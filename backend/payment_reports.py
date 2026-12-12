@@ -200,6 +200,7 @@ def payment_overview(db, year, environment, month=None, search="", page=1, page_
         "report_note": REPORT_NOTE, "tax_source_url": TAX_SOURCE,
         "fee_note": FEE_NOTE, "limit_note": LIMIT_NOTE, "limit_source_url": LIMIT_SOURCE,
         "payment_guard": payment_limit_state(db),
+        "next_year_limit_configured": datetime.now(WARSAW).year + 1 in QUARTER_LIMITS_GROSZ,
     }
 
 
