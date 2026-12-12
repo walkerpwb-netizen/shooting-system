@@ -55,6 +55,9 @@ jobs:
       - name: Test organizer unsaved changes
         run: node --experimental-strip-types --test tests/organizer-unsaved.test.mjs
 
+      - name: Test organizer test mode contrast
+        run: node --test tests/organizer-test-contrast.test.mjs
+
       - name: Build frontend
         run: npm run build
 

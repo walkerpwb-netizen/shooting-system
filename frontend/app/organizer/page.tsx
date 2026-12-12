@@ -2247,29 +2247,10 @@ function OrganizerContent() {
     }
   }
 
-  if (!modeReady) return null;
-
-  return (
-    <main className={`min-h-screen px-4 py-8 md:p-10 ${testMode ? "organizer-test-mode" : ""}`}>
-
-      <div className="w-full">
-
-        <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between mb-10">
-
-          <div className="min-w-0">
-
-            <h1 className="text-4xl md:text-5xl font-bold text-zinc-950 dark:text-white mb-2">
-              Panel Organizatora
-            </h1>
-
-            <p className="text-zinc-600 dark:text-gray-400">
-              Zarządzaj swoimi zawodami
-            </p>
-
-          </div>
-
-          <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:justify-end">
-            {!adminClubId && (
+  function renderOrganizerActions(includeModeSwitch: boolean) {
+    return (
+          <div className={`flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:justify-end ${includeModeSwitch ? "" : "mt-8"}`} >
+            {includeModeSwitch && !adminClubId && (
               <button
                 type="button"
                 role="switch"
@@ -2342,6 +2323,31 @@ function OrganizerContent() {
               </button>
             )}
           </div>
+    );
+  }
+
+  if (!modeReady) return null;
+
+  return (
+    <main className={`min-h-screen px-4 py-8 md:p-10 ${testMode ? "organizer-test-mode" : ""}`}>
+
+      <div className="w-full">
+
+        <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between mb-10">
+
+          <div className="min-w-0">
+
+            <h1 className="text-4xl md:text-5xl font-bold text-zinc-950 dark:text-white mb-2">
+              Panel Organizatora
+            </h1>
+
+            <p className="text-zinc-600 dark:text-gray-400">
+              Zarządzaj swoimi zawodami
+            </p>
+
+          </div>
+
+          {renderOrganizerActions(true)}
 
         </div>
 
@@ -3914,8 +3920,6 @@ function OrganizerContent() {
               </div>
             )}
 
-            {!isTrainingForm && <button type="button" onClick={() => handleToggleForm("competition")} disabled={loading} className="ui-button mt-6 w-full md:w-auto bg-green-700 hover:bg-green-600 text-white px-6 py-4 rounded-2xl font-bold transition">Zamknij</button>}
-
             {isTrainingForm && <button
               onClick={() => handleSaveCompetition()}
               disabled={loading}
@@ -4246,6 +4250,7 @@ function OrganizerContent() {
           </>
         )}
 
+        {renderOrganizerActions(false)}
       </div>
 
       {pzssDialogCompetition && <PzssOfficialsDialog competitionId={pzssDialogCompetition.id} isTest={Boolean(pzssDialogCompetition.is_test)} competitionName={pzssDialogCompetition.name} error={message} busy={pzssPdfDownloadingId !== null} onClose={() => setPzssDialogCompetition(null)} onSubmit={(officials) => handleDownloadPzssCommuniquesPdf(pzssDialogCompetition, officials)} />}

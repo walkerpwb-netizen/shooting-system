@@ -221,3 +221,16 @@ body {
 .organizer-test-mode :is(input, textarea, select) { background-color: #160525 !important; border-color: #d15bff !important; color: #fff !important; }
 .organizer-test-mode :is(.bg-white, .dark\:bg-zinc-900, .dark\:bg-zinc-950, .bg-zinc-100, .dark\:bg-zinc-800) { background-color: #45145b !important; }
 .organizer-test-mode :is(.text-zinc-950, .text-zinc-700, .text-zinc-600, .dark\:text-white, .dark\:text-gray-300, .dark\:text-gray-400) { color: #fff2ff !important; }
+
+/* Keep alerts, badges, field hints and neutral text legible on the test palette. */
+.organizer-test-mode :is(.text-black, .text-gray-500, .text-gray-600, .text-gray-700, .text-gray-800, .text-gray-900, .text-gray-950, .text-zinc-500, .text-zinc-800, .text-zinc-900) { color: #fff2ff !important; }
+.organizer-test-mode :is(input, textarea)::placeholder { color: #d8bde5 !important; opacity: 1; }
+.organizer-test-mode.organizer-test-mode :is(.bg-red-50, .bg-red-100) { background-color: #4a1122 !important; color: #fff2ff !important; }
+.organizer-test-mode.organizer-test-mode :is(.bg-yellow-50, .bg-yellow-100) { background-color: #4a3500 !important; color: #fff2ff !important; }
+.organizer-test-mode.organizer-test-mode :is(.bg-blue-50, .bg-blue-100) { background-color: #0d3554 !important; color: #fff2ff !important; }
+.organizer-test-mode.organizer-test-mode :is(.bg-green-50, .bg-green-100) { background-color: #10412e !important; color: #fff2ff !important; }
+.organizer-test-mode.organizer-test-mode :is(.bg-gray-50, .bg-gray-100, .bg-gray-200, .bg-zinc-50, .bg-zinc-100, .bg-zinc-200) { background-color: #45145b !important; color: #fff2ff !important; }
+.organizer-test-mode :is(.text-red-600, .text-red-700, .text-red-800, .text-red-900, .text-red-950) { color: #ffd5dd !important; }
+.organizer-test-mode :is(.text-yellow-600, .text-yellow-700, .text-yellow-800, .text-yellow-900, .text-yellow-950) { color: #fff0bb !important; }
+.organizer-test-mode :is(.text-blue-500, .text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900, .text-blue-950) { color: #d4ebff !important; }
+.organizer-test-mode :is(.text-green-600, .text-green-700, .text-green-800, .text-green-900, .text-green-950) { color: #d3ffe5 !important; }
