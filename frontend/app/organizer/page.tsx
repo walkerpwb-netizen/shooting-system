@@ -11,6 +11,7 @@ import { apiUrl } from "@/lib/api";
 import PzssOfficialsDialog, { type PzssOfficials } from "@/components/PzssOfficialsDialog";
 import { getShootingRanges, type ShootingRange } from "@/lib/shooting-ranges";
 import { authFetch, getAuthSnapshot, isOrganizer, subscribeToAuthChange } from "@/lib/auth";
+import { disciplineSnapshot, hasUnsavedOrganizerChanges } from "@/lib/organizer-unsaved";
 import {
   HUNTING_TRAP_SHOTS_COUNT,
   HUNTING_TRAP_TARGETS_COUNT,
@@ -698,6 +699,7 @@ function OrganizerContent() {
   const [eventDetailsOpen, setEventDetailsOpen] = useState(true);
   const [disciplineOpen, setDisciplineOpen] = useState<boolean[]>([]);
   const [sectionSaveStatus, setSectionSaveStatus] = useState<{ scope: "event" | number; text: string } | null>(null);
+  const savedForm = useRef<{ event: string; disciplines: Map<number, string> } | null>(null);
   const [loading, setLoading] = useState(false);
   const [resultsPdfDownloadingId, setResultsPdfDownloadingId] = useState<number | null>(null);
   const [resultsExcelDownloadingId, setResultsExcelDownloadingId] = useState<number | null>(null);
@@ -716,6 +718,15 @@ function OrganizerContent() {
   const [showDisciplineContact, setShowDisciplineContact] = useState(false);
   const canManageDisciplines = !editingCompetitionId || editingCompetitionStatus === "draft";
   const isTrainingForm = eventType === "training";
+  const eventSnapshot = JSON.stringify({ eventType, eventDescription, name, date, location, shootingRangeId, rangeSearch, latitude, longitude, entryFee, organizerLogo, sponsors, sponsorLogo, useParticipantLimit, participantLimit, useRegistrationDeadline, registrationDeadline, useMinParticipants, minParticipants, pzssLicenseCalendar, requiresLicensedJudge, clubDiscountEnabled, clubDiscountScope, clubDiscountAmount, clubDiscountClubs, clubDiscountIds });
+  useEffect(() => {
+    if (showCreateForm && !savedForm.current) {
+      savedForm.current = {
+        event: eventSnapshot,
+        disciplines: new Map(disciplines.flatMap((discipline, index) => discipline.id ? [[discipline.id, disciplineSnapshot(discipline, index)] as const] : [])),
+      };
+    }
+  }, [showCreateForm, eventSnapshot, disciplines]);
   const normalizedRangeSearch = normalizeRangeSearch(rangeSearch);
   const matchingRanges = normalizedRangeSearch.length >= 2
     ? ranges.filter((range) => normalizeRangeSearch(`${range.name} ${range.address || ""}`).includes(normalizedRangeSearch)).slice(0, 10)
@@ -837,6 +848,7 @@ function OrganizerContent() {
   }, [showCreateForm, isTrainingForm]);
 
   function resetForm() {
+    savedForm.current = null;
     setEventType("competition");
     setEventDescription("");
     setName("");
@@ -1039,6 +1051,7 @@ function OrganizerContent() {
   }, [testMode]);
 
   function populateCompetitionEditForm(competitionDetails: Competition) {
+    savedForm.current = null;
     const canEditDisciplines = competitionDetails.status === "draft";
 
     setEditingCompetitionId(competitionDetails.id);
@@ -1586,6 +1599,7 @@ function OrganizerContent() {
 
   function handleToggleForm(nextEventType: EventType = "competition") {
     if (showCreateForm) {
+      if (hasUnsavedOrganizerChanges(savedForm.current, eventSnapshot, isTrainingForm ? [] : disciplines) && !window.confirm("Formularz zawiera niezapisane zmiany. Zostaną utracone po zamknięciu. Czy na pewno zamknąć formularz?")) return;
       resetForm();
       setShowCreateForm(false);
       return;
@@ -1629,6 +1643,7 @@ function OrganizerContent() {
     }
 
     if (!discipline.id) {
+      shiftSavedDisciplinePositions(index);
       setDisciplineOpen((current) => current.filter((_item, itemIndex) => itemIndex !== index));
       setDisciplines((currentDisciplines) =>
         currentDisciplines.filter((_item, itemIndex) => itemIndex !== index)
@@ -1665,6 +1680,8 @@ function OrganizerContent() {
         return;
       }
 
+      savedForm.current?.disciplines.delete(discipline.id);
+      shiftSavedDisciplinePositions(index);
       setDisciplines((currentDisciplines) =>
         currentDisciplines.filter((item) => item.id !== discipline.id)
       );
@@ -1677,6 +1694,16 @@ function OrganizerContent() {
     } finally {
       setDeletingDisciplineId(null);
     }
+  }
+
+  function shiftSavedDisciplinePositions(removedIndex: number) {
+    savedForm.current?.disciplines.forEach((snapshot, id, saved) => {
+      const fields = JSON.parse(snapshot) as { position: number };
+      if (fields.position > removedIndex) {
+        fields.position -= 1;
+        saved.set(id, JSON.stringify(fields));
+      }
+    });
   }
 
   function updateStageField<Field extends keyof DynamicStage>(
@@ -1986,20 +2013,14 @@ function OrganizerContent() {
     });
   }
 
-  function finishSection(scope: "event" | number) {
-    setSectionSaveStatus(null);
-    const invalidField = getFirstInvalidFieldId(scope);
-    if (invalidField) {
-      setMessage("Uzupełnij pole podświetlone na czerwono ❌");
-      focusInvalidField(invalidField);
-      return;
-    }
-    setMessage("");
+  async function finishSection(scope: "event" | number) {
+    if (!await handleSaveCompetition(scope, true)) return;
     if (scope === "event") setEventDetailsOpen(false);
     else setDisciplineOpen((current) => current.map((open, index) => index === scope ? false : open));
+    window.alert(scope === "event" ? "Dane zawodów zostały zapisane." : "Konkurencja została zapisana w zawodach.");
   }
 
-  async function handleSaveCompetition(scope: "all" | "event" | number = "all") {
+  async function handleSaveCompetition(scope: "all" | "event" | number = "all", announceFailure = false) {
     setMessage("");
     setSectionSaveStatus(null);
 
@@ -2009,7 +2030,8 @@ function OrganizerContent() {
       setMessage("Uzupełnij pole podświetlone na czerwono ❌");
       if (scope !== "all") setSectionSaveStatus({ scope, text: "Uzupełnij wymagane pola przed zapisem." });
       focusInvalidField(firstInvalidFieldId);
-      return;
+      if (announceFailure) window.alert("Nie zapisano sekcji. Uzupełnij wymagane pola i spróbuj ponownie.");
+      return false;
     }
 
     try {
@@ -2078,7 +2100,8 @@ function OrganizerContent() {
       if (!response.ok) {
         setMessage(data.detail || "Błąd ❌");
         if (scope !== "all") setSectionSaveStatus({ scope, text: data.detail || "Nie udało się zapisać danych." });
-        return;
+        if (announceFailure) window.alert(`Nie udało się zapisać danych zawodów: ${data.detail || "spróbuj ponownie."}`);
+        return false;
       }
 
       const competitionId = data.competition_id ?? editingCompetitionId;
@@ -2087,6 +2110,7 @@ function OrganizerContent() {
         setEditingCompetitionId(competitionId);
         setEditingCompetitionStatus("draft");
       }
+      if (savedForm.current) savedForm.current.event = eventSnapshot;
 
       if (scope !== "event" && !isTrainingForm && canManageDisciplines && disciplines.length > 0) {
         for (const [disciplineIndex, discipline] of disciplines.entries()) {
@@ -2181,13 +2205,17 @@ function OrganizerContent() {
                 ? `Zawody zapisane, ale nie udało się zapisać konkurencji: ${disciplineData.detail} ❌`
                 : "Zawody zapisane, ale nie udało się zapisać konkurencji ❌"
             );
-            return;
+            if (announceFailure) window.alert(`Dane zawodów zapisano, ale nie udało się zapisać konkurencji: ${disciplineData?.detail || "spróbuj ponownie."}`);
+            return false;
           }
+          let savedDisciplineId = discipline.id;
           if (!discipline.id) {
             const disciplineData = await disciplineResponse.json();
             if (!disciplineData.discipline_id) throw new Error("Brak identyfikatora zapisanej konkurencji");
+            savedDisciplineId = disciplineData.discipline_id;
             setDisciplines((current) => current.map((item, index) => index === disciplineIndex ? { ...item, id: disciplineData.discipline_id } : item));
           }
+          if (savedDisciplineId) savedForm.current?.disciplines.set(savedDisciplineId, disciplineSnapshot(discipline, disciplineIndex));
         }
       }
 
@@ -2195,7 +2223,7 @@ function OrganizerContent() {
         setSectionSaveStatus({ scope, text: "Zapisano ✓" });
         setMessage("");
         void fetchOrganizerCompetitions();
-        return;
+        return true;
       }
       setMessage(
         editingCompetitionId
@@ -2206,11 +2234,14 @@ function OrganizerContent() {
       resetForm();
       setShowCreateForm(false);
       fetchOrganizerCompetitions();
+      return true;
     } catch (error) {
       console.error(error);
 
       setMessage("Błąd połączenia z serwerem ❌");
       if (scope !== "all") setSectionSaveStatus({ scope, text: "Błąd zapisu. Spróbuj ponownie." });
+      if (announceFailure) window.alert("Nie udało się potwierdzić zapisu. Sprawdź połączenie i spróbuj ponownie.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -2363,7 +2394,7 @@ function OrganizerContent() {
               </p>
             )}
 
-            {!isTrainingForm && <p className="mb-5 text-sm text-gray-300">Po wypełnieniu sekcji zwiń ją i zapisz. Przycisk „{editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}” zapisuje cały formularz i zamyka go.</p>}
+            {!isTrainingForm && <p className="mb-5 text-sm text-gray-300">Przycisk „Gotowe” zapisuje i zwija sekcję. Przycisk „{editingCompetitionId ? "Zapisz zmiany" : eventLabels.submitCreate}” zapisuje cały formularz i zamyka go.</p>}
             <fieldset disabled={loading} className="min-w-0">
             <section className="mb-8 overflow-hidden rounded-2xl border-2 border-emerald-800 bg-zinc-950">
               {!isTrainingForm && <button type="button" aria-expanded={eventDetailsOpen} onClick={() => { setEventDetailsOpen(!eventDetailsOpen); setSectionSaveStatus(null); }} className="flex w-full items-center justify-between gap-4 bg-emerald-950/60 px-6 py-4 text-left font-bold text-white hover:bg-emerald-900/60">
@@ -3880,10 +3911,10 @@ function OrganizerContent() {
                   );
                 })}
 
-                <button type="button" onClick={handleAddDiscipline} className="rounded-xl bg-blue-700 px-5 py-3 font-bold text-white hover:bg-blue-600">Dodaj konkurencję</button>
-
               </div>
             )}
+
+            {!isTrainingForm && <button type="button" onClick={() => handleToggleForm("competition")} disabled={loading} className="ui-button mt-6 w-full md:w-auto bg-green-700 hover:bg-green-600 text-white px-6 py-4 rounded-2xl font-bold transition">Zamknij</button>}
 
             {isTrainingForm && <button
               onClick={() => handleSaveCompetition()}

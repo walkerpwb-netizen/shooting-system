@@ -52,6 +52,9 @@ jobs:
       - name: Test stage penalty calculation
         run: node --test tests/stage-penalties.test.mjs
 
+      - name: Test organizer unsaved changes
+        run: node --experimental-strip-types --test tests/organizer-unsaved.test.mjs
+
       - name: Build frontend
         run: npm run build
 
