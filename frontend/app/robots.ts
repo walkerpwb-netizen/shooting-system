@@ -43,8 +43,6 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: ["Googlebot", "bingbot", "OAI-SearchBot"],
       allow: "/",
       disallow: [
-        // This is an authenticated Route Handler, not an HTML account shell.
-        "/admin/codex-command",
         // Result access and the Premium/public archive boundary stay unchanged
         // pending the separate product decision in topic 17.
         "/historical-results/",

@@ -192,7 +192,7 @@ class NginxTests(unittest.TestCase):
             (directory / "state.conf").write_text(maintenance.render_config(state))
             maps = (REPO / "deploy/nginx/maintenance-http.conf").read_text().replace(str(maintenance.CONFIG_PATH), str(directory / "state.conf"))
             rules = (REPO / "deploy/nginx/maintenance-server.conf").read_text().replace("/var/lib/shooting-system/maintenance/public", str(REPO / "deploy/maintenance"))
-            # Exercise all actual production locations, including the Codex endpoint.
+            # Exercise all actual production locations, including the administrator panel.
             production = (REPO / "deploy/nginx/shooting-system.conf").read_text()
             logging = production.split("\nserver {", 1)[0].replace("include /etc/nginx/snippets/shooting-maintenance-http.conf;", "")
             server = "server {" + production.rsplit("\nserver {", 1)[1]
@@ -305,7 +305,7 @@ class NginxTests(unittest.TestCase):
 
     def test_blocks_all_app_and_api_routes_including_writes(self):
         with self.site() as request:
-            for path in ("/", "/login", "/profile", "/docs", "/openapi.json", "/_next/static/app.js", "/api/health", "/api/me", "/admin/codex-command"):
+            for path in ("/", "/login", "/profile", "/docs", "/openapi.json", "/_next/static/app.js", "/api/health", "/api/me", "/admin"):
                 for method in ("GET", "POST", "HEAD"):
                     with self.subTest(path=path, method=method):
                         code, headers, body = request(path, method)
@@ -322,7 +322,7 @@ class NginxTests(unittest.TestCase):
     def test_allowed_ip_and_local_health_checks_keep_access(self):
         with self.site(allowed_ips=["127.0.0.3"]) as request:
             for source in ("127.0.0.1", "127.0.0.3"):
-                for path in ("/", "/api/health", "/admin/codex-command"):
+                for path in ("/", "/api/health", "/admin"):
                     with self.subTest(source=source, path=path):
                         code, _, body = request(path, source=source)
                         self.assertEqual(code, 200)
@@ -364,7 +364,7 @@ class NginxTests(unittest.TestCase):
 
     def test_off_restores_public_access(self):
         with self.site(enabled=False) as request:
-            for path in ("/", "/api/health", "/admin/codex-command"):
+            for path in ("/", "/api/health", "/admin"):
                 self.assertEqual(request(path)[0], 200)
             self.assertEqual(flags(request("/maintenance/status")[2]), {"enabled": 0, "restricted": 0})
 

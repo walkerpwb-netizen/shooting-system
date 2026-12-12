@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { FormEvent } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { apiUrl } from "@/lib/api";
@@ -21,48 +21,9 @@ import ShopsPanel from "./ShopsPanel";
 import MetaNewsPanel from "./MetaNewsPanel";
 import ExternalVisitsPanel from "./ExternalVisitsPanel";
 
-type AdminTab = "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "external-visits" | "codex" | "qr-scanner" | "target-photo" | "pdf-test";
+type AdminTab = "users" | "pzss-clubs" | "competitions" | "shooting-ranges" | "shops" | "settings" | "premium" | "payments" | "autopay" | "ads" | "monitoring" | "meta" | "external-visits" | "qr-scanner" | "target-photo";
 type UserSortField = "name" | "status" | "role" | "club" | "account" | "phone";
 type SortDirection = "asc" | "desc";
-type CodexChatRole = "user" | "assistant";
-type CodexJobStatus = "queued" | "running" | "completed" | "failed";
-
-type CodexChatMessage = {
-  id: string;
-  role: CodexChatRole;
-  content: string;
-  createdAt: string;
-  jobId?: string;
-  status?: CodexJobStatus;
-};
-
-type CodexJob = {
-  id: string;
-  status: CodexJobStatus;
-  prompt: string;
-  createdAt: string;
-  updatedAt: string;
-  startedAt?: string;
-  finishedAt?: string;
-  durationMs?: number;
-  detail?: string;
-  exitCode?: number | null;
-  timedOut?: boolean;
-};
-
-type CodexLimits = {
-  promptCharacters: number;
-  contextMessages: number;
-  visibleHistoryMessages: number;
-  maxQueueSize: number;
-  queuedJobs: number;
-  runningJobs: number;
-  executionTimeoutMs: number;
-  sandbox: string;
-  workdir: string;
-  workerActive: boolean;
-};
-
 type AdminUser = {
   id: number;
   email: string;
@@ -601,7 +562,6 @@ export default function AdminClient({
   const [userSortDirection, setUserSortDirection] = useState<SortDirection>("asc");
   const [adReportDays, setAdReportDays] = useState(30);
   const [adReportPdfDownloading, setAdReportPdfDownloading] = useState(false);
-  const [testPdfDownloading, setTestPdfDownloading] = useState(false);
   const [competitionResultsPdfDownloadingId, setCompetitionResultsPdfDownloadingId] = useState<number | null>(null);
   const [competitionResultsExcelDownloadingId, setCompetitionResultsExcelDownloadingId] = useState<number | null>(null);
   const [pzssDialogCompetition, setPzssDialogCompetition] = useState<AdminCompetition | null>(null);
@@ -622,20 +582,6 @@ export default function AdminClient({
   const [emailAssetUploading, setEmailAssetUploading] = useState(false);
   const [activationEmailTestSending, setActivationEmailTestSending] = useState(false);
   const [derivedCacheWorking, setDerivedCacheWorking] = useState(false);
-  const [codexMessages, setCodexMessages] = useState<CodexChatMessage[]>([
-    {
-      id: "codex-welcome",
-      role: "assistant",
-      content: "Gotowy. Napisz polecenie, a uruchomię Codex na VPS w repozytorium projektu.",
-      createdAt: new Date().toISOString(),
-    },
-  ]);
-  const [codexPrompt, setCodexPrompt] = useState("");
-  const [codexWorking, setCodexWorking] = useState(false);
-  const [codexSubmitting, setCodexSubmitting] = useState(false);
-  const [codexJobs, setCodexJobs] = useState<CodexJob[]>([]);
-  const [codexLimits, setCodexLimits] = useState<CodexLimits | null>(null);
-  const [codexLastRefresh, setCodexLastRefresh] = useState("");
   const [editingShootingRange, setEditingShootingRange] = useState<EditableShootingRange | null>(null);
   const [rangeEditForm, setRangeEditForm] = useState<ShootingRangeEditForm>({
     source_range_id: "",
@@ -649,29 +595,6 @@ export default function AdminClient({
   const [rangeEditSaving, setRangeEditSaving] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const applyCodexState = useCallback((data: {
-    messages?: CodexChatMessage[];
-    jobs?: CodexJob[];
-    limits?: CodexLimits;
-  }) => {
-    if (Array.isArray(data.messages) && data.messages.length) {
-      setCodexMessages(data.messages);
-    }
-
-    if (Array.isArray(data.jobs)) {
-      setCodexJobs(data.jobs);
-    }
-
-    if (data.limits) {
-      setCodexLimits(data.limits);
-      setCodexWorking(data.limits.queuedJobs + data.limits.runningJobs > 0);
-    } else if (Array.isArray(data.jobs)) {
-      setCodexWorking(data.jobs.some((job) => job.status === "queued" || job.status === "running"));
-    }
-
-    setCodexLastRefresh(new Date().toISOString());
-  }, []);
-
   useEffect(() => {
     const intervalId = window.setInterval(() => {
       setNowMs(Date.now());
@@ -681,48 +604,6 @@ export default function AdminClient({
       window.clearInterval(intervalId);
     };
   }, []);
-
-  useEffect(() => {
-    if (activeTab !== "codex") {
-      return;
-    }
-
-    let ignore = false;
-
-    async function refreshCodexState() {
-      const token = getAccessToken();
-
-      if (!token) {
-        return;
-      }
-
-      try {
-        const response = await fetch("/admin/codex-command", {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-          cache: "no-store",
-        });
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok || ignore) {
-          return;
-        }
-
-        applyCodexState(data);
-      } catch (error) {
-        console.error(error);
-      }
-    }
-
-    refreshCodexState();
-    const intervalId = window.setInterval(refreshCodexState, 5000);
-
-    return () => {
-      ignore = true;
-      window.clearInterval(intervalId);
-    };
-  }, [activeTab, applyCodexState]);
 
   useEffect(() => {
     if (!isAdmin()) {
@@ -1303,46 +1184,6 @@ export default function AdminClient({
     }
   }
 
-  async function downloadTestResultsPdf() {
-    const token = getAccessToken();
-
-    try {
-      setMessage("");
-      setTestPdfDownloading(true);
-
-      const response = await fetch(
-        apiUrl("/admin/test-results-template.pdf"),
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
-        setMessage(data?.detail || "Nie udało się wygenerować testowego PDF ❌");
-        return;
-      }
-
-      const blob = await response.blob();
-      const fileUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = fileUrl;
-      link.download = "testowy-komunikat-test2.pdf";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(fileUrl);
-      setMessage("Testowy PDF wyników wygenerowany");
-    } catch (error) {
-      console.error(error);
-      setMessage("Błąd połączenia z serwerem ❌");
-    } finally {
-      setTestPdfDownloading(false);
-    }
-  }
-
   function competitionPdfSafeName(competition: AdminCompetition) {
     return competition.name
       .toLowerCase()
@@ -1503,71 +1344,6 @@ export default function AdminClient({
     } catch (error) {
       console.error(error);
       setMessage("Błąd połączenia z serwerem ❌");
-    }
-  }
-
-  async function sendCodexPrompt(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    const prompt = codexPrompt.trim();
-
-    if (!prompt || codexSubmitting) {
-      return;
-    }
-
-    const token = getAccessToken();
-    const userMessage: CodexChatMessage = {
-      id: `codex-user-${Date.now()}`,
-      role: "user",
-      content: prompt,
-      createdAt: new Date().toISOString(),
-    };
-
-    setCodexMessages((currentMessages) => [...currentMessages, userMessage]);
-    setCodexPrompt("");
-    setCodexSubmitting(true);
-    setMessage("");
-
-    try {
-      const response = await fetch("/admin/codex-command", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          prompt,
-        }),
-      });
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        setCodexMessages((currentMessages) => [
-          ...currentMessages,
-          {
-            id: `codex-error-${Date.now()}`,
-            role: "assistant",
-            content: data.detail || "Nie udało się uruchomić Codex na VPS.",
-            createdAt: new Date().toISOString(),
-          },
-        ]);
-        return;
-      }
-
-      applyCodexState(data);
-    } catch (error) {
-      console.error(error);
-      setCodexMessages((currentMessages) => [
-        ...currentMessages,
-        {
-          id: `codex-network-${Date.now()}`,
-          role: "assistant",
-          content: "Błąd połączenia z lokalnym endpointem Codex.",
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-    } finally {
-      setCodexSubmitting(false);
     }
   }
 
@@ -2825,69 +2601,6 @@ export default function AdminClient({
     ).format(date);
   }
 
-  function formatDurationMs(value?: number) {
-    if (!value || value <= 0) {
-      return "brak";
-    }
-
-    const totalSeconds = Math.round(value / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-
-    if (minutes > 0) {
-      return `${minutes} min ${seconds} s`;
-    }
-
-    return `${seconds} s`;
-  }
-
-  function formatCodexTimeout(value?: number) {
-    if (!value || value <= 0) {
-      return "brak";
-    }
-
-    const minutes = Math.round(value / 60000);
-
-    if (minutes >= 60) {
-      const hours = Math.floor(minutes / 60);
-      const restMinutes = minutes % 60;
-
-      return restMinutes
-        ? `${hours} godz. ${restMinutes} min`
-        : `${hours} godz.`;
-    }
-
-    return `${minutes} min`;
-  }
-
-  function codexStatusLabel(status: CodexJobStatus) {
-    if (status === "queued") {
-      return "w kolejce";
-    }
-
-    if (status === "running") {
-      return "pracuje";
-    }
-
-    if (status === "failed") {
-      return "błąd";
-    }
-
-    return "gotowe";
-  }
-
-  function codexStatusClass(status: CodexJobStatus) {
-    if (status === "failed") {
-      return "border-red-900 bg-red-950/40 text-red-200";
-    }
-
-    if (status === "completed") {
-      return "border-green-900 bg-green-950/40 text-green-200";
-    }
-
-    return "border-yellow-900 bg-yellow-950/40 text-yellow-100";
-  }
-
   function formatActivationCountdown(expiresAt: string) {
     if (!expiresAt) {
       return "brak terminu";
@@ -3157,13 +2870,6 @@ export default function AdminClient({
       </div>
     );
   }
-
-  const activeCodexJobCount = codexJobs.filter((job) => job.status === "queued" || job.status === "running").length;
-  const latestCodexJob = codexJobs.length
-    ? codexJobs[codexJobs.length - 1]
-    : null;
-  const displayedCodexMessages = useMemo(() => [...codexMessages].reverse(), [codexMessages]);
-  const codexPromptLength = codexPrompt.trim().length;
 
   return (
     <main className="min-h-screen px-6 py-6">
@@ -5233,201 +4939,10 @@ export default function AdminClient({
               </>
             )}
           </section>
-        ) : activeTab === "codex" ? (
-          <section className="space-y-6">
-            <div className="ui-block bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-              <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                <div>
-                  <h2 className="text-3xl font-bold text-white mb-2">
-                    CODEX
-                  </h2>
-
-                  <p className="text-gray-400">
-                    Czat uruchamia lokalne zadania Codex na VPS w katalogu projektu.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-2 text-sm font-bold">
-                  <span className="rounded-full border border-green-800 bg-green-950/40 px-4 py-2 text-green-200">
-                    VPS / {codexLimits?.sandbox || "workspace-write"}
-                  </span>
-
-                  <span className="rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2 text-gray-200">
-                    Limit: {formatCodexTimeout(codexLimits?.executionTimeoutMs)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-5 grid gap-3 md:grid-cols-4">
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                  <p className="text-xs font-bold uppercase text-gray-500">
-                    Status
-                  </p>
-                  <p className={codexWorking ? "mt-1 font-bold text-yellow-200" : "mt-1 font-bold text-green-300"}>
-                    {codexWorking ? "pracuje" : "gotowy"}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                  <p className="text-xs font-bold uppercase text-gray-500">
-                    Kolejka
-                  </p>
-                  <p className="mt-1 font-bold text-white">
-                    {activeCodexJobCount}/{codexLimits?.maxQueueSize || 20}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                  <p className="text-xs font-bold uppercase text-gray-500">
-                    Worker
-                  </p>
-                  <p className={codexLimits?.workerActive ? "mt-1 font-bold text-green-300" : "mt-1 font-bold text-gray-300"}>
-                    {codexLimits?.workerActive ? "aktywny" : "bez zadań"}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                  <p className="text-xs font-bold uppercase text-gray-500">
-                    Odświeżono
-                  </p>
-                  <p className="mt-1 font-bold text-white">
-                    {codexLastRefresh ? formatDateTime(codexLastRefresh) : "czekam"}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <section className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
-              <div className="max-h-[62vh] min-h-[24rem] space-y-4 overflow-y-auto p-5">
-                {displayedCodexMessages.map((chatMessage) => (
-                  <div
-                    key={chatMessage.id}
-                    className={`flex ${
-                      chatMessage.role === "user"
-                        ? "justify-end"
-                        : "justify-start"
-                    }`}
-                  >
-                    <div
-                      className={`max-w-4xl whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-6 ${
-                        chatMessage.role === "user"
-                          ? "bg-green-700 text-white"
-                          : "border border-zinc-800 bg-zinc-950 text-gray-100"
-                      }`}
-                    >
-                      <p className="mb-2 text-xs font-bold uppercase text-gray-400">
-                        {chatMessage.role === "user" ? "Ty" : "Codex"}
-                      </p>
-
-                      {chatMessage.content}
-
-                      {chatMessage.status && (
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <span className={`rounded-full border px-3 py-1 text-xs font-bold ${codexStatusClass(chatMessage.status)}`}>
-                            {codexStatusLabel(chatMessage.status)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <form
-                onSubmit={sendCodexPrompt}
-                className="border-t border-zinc-800 bg-zinc-950/80 p-5"
-              >
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold text-gray-300">
-                    Polecenie
-                  </span>
-
-                  <textarea
-                    value={codexPrompt}
-                    onChange={(event) => setCodexPrompt(event.target.value)}
-                    rows={5}
-                    placeholder="Np. sprawdź ostatni błąd deploya i napraw najmniejszą zmianą"
-                    className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-white placeholder:text-gray-500"
-                  />
-                </label>
-
-                <div className="mt-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                  <div className="text-sm text-gray-500">
-                    <p>
-                      Zadania wykonują się kolejno. Wynik zostaje w historii po wylogowaniu.
-                    </p>
-
-                    <p className="mt-1">
-                      Znaki: {codexPromptLength}/{codexLimits?.promptCharacters || 12000}
-                      {latestCodexJob?.finishedAt ? ` • ostatni czas: ${formatDurationMs(latestCodexJob.durationMs)}` : ""}
-                    </p>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={
-                      codexSubmitting
-                      || !codexPrompt.trim()
-                      || codexPromptLength > (codexLimits?.promptCharacters || 12000)
-                      || activeCodexJobCount >= (codexLimits?.maxQueueSize || 20)
-                    }
-                    className="ui-button bg-green-700 hover:bg-green-600 disabled:bg-zinc-700 disabled:cursor-not-allowed text-white px-5 py-3 rounded-xl font-bold transition"
-                  >
-                    {codexSubmitting
-                      ? "Wysyłam..."
-                      : codexWorking
-                        ? "Dodaj do kolejki"
-                        : "Wyślij do Codex"}
-                  </button>
-                </div>
-              </form>
-            </section>
-          </section>
         ) : activeTab === "qr-scanner" ? (
           <QrCodeScanner />
         ) : activeTab === "target-photo" ? (
           <TargetPhotoScanner />
-        ) : activeTab === "pdf-test" ? (
-          <section className="space-y-6">
-            <div className="ui-block bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-              <h2 className="text-3xl font-bold text-white mb-2">
-                Testowy generator PDF
-              </h2>
-
-              <p className="text-gray-400">
-                Tymczasowy generator komunikatu według przesłanego wzoru. Korzysta z danych zawodów test2 i nie zastępuje obecnego generatora wyników.
-              </p>
-
-              {message && (
-                <p className="mt-4 rounded-xl border border-green-700/40 bg-green-700/10 px-4 py-3 font-semibold text-green-100">
-                  {message}
-                </p>
-              )}
-            </div>
-
-            <section className="ui-block bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <h3 className="text-2xl font-bold text-white">
-                    Komunikat z zawodów test2
-                  </h3>
-
-                  <p className="mt-2 max-w-3xl text-gray-400">
-                    PDF zawiera okładkę, listę certyfikacyjną, obsadę sędziowską oraz tabele wyników. W konkurencjach dynamicznych pokazuje Hit Factor i punkty liczone procentowo od najlepszego wyniku.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={downloadTestResultsPdf}
-                  disabled={testPdfDownloading}
-                  className="ui-button bg-green-700 hover:bg-green-600 disabled:opacity-60 disabled:cursor-not-allowed text-white px-5 py-3 rounded-xl font-semibold transition"
-                >
-                  {testPdfDownloading ? "Generuję PDF..." : "Pobierz PDF testowy"}
-                </button>
-              </div>
-            </section>
-          </section>
         ) : null}
     </div>
 

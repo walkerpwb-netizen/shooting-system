@@ -10368,34 +10368,6 @@ def download_admin_ad_report_pdf(
     )
 
 
-@app.get("/admin/test-results-template.pdf")
-def download_admin_test_results_template_pdf(
-    admin: User = Depends(get_current_admin),
-    db=Depends(get_db),
-):
-    competition = (
-        db.query(Competition)
-        .filter(func.lower(Competition.name) == "test2")
-        .order_by(Competition.id.desc())
-        .first()
-    )
-
-    if not competition:
-        raise HTTPException(status_code=404, detail="Nie znaleziono zawodów test2")
-
-    pdf_bytes = build_test_results_template_pdf(competition, db)
-    filename = f"testowy-komunikat-{pdf_filename_slug(competition.name)}.pdf"
-
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
-
-
 @app.put("/admin/settings/results-table")
 def update_admin_results_table_settings(
     data: ResultsTableSettingsData,

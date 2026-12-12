@@ -14,7 +14,6 @@ Authentication, role checks, field filtering and Premium checks stay in the API.
 | `/dashboard`, `/profile`, `/profile/statistics`, `/club-members`, `/start-history`, `/achievements` | Private account functions; anonymous HTML is a shell with `noindex, follow`; API authentication and feature restrictions remain | Allow HTML to read noindex |
 | `/profile/[participantId]` | Existing public participant fields, private fields filtered by API; `noindex, follow` | Allow HTML to read noindex |
 | `/admin`, `/judge` and `/organizer` with HTML descendants | Role restricted functions; anonymous HTML is a shell with `noindex, follow`; API checks remain | Allow HTML to read noindex |
-| `/admin/codex-command` | Authenticated non-HTML Route Handler; layout metadata does not apply | Disallow |
 | `/premium/zakup` including query variants | Account/payment flow, existing `noindex, nofollow`; purchase permissions unchanged | Allow HTML to read noindex |
 | `/live-results` and descendants, `/ranking` | Authenticated Premium results, `noindex, follow` as an additional signal | Existing Disallow remains; noindex is not the exclusion mechanism while blocked |
 | `/historical-results/[competitionId]` and category descendants | Existing mixed access: recent results may be public; older results require Premium under the existing three-day API rule. `noindex, follow` as an additional signal | Existing Disallow remains pending topic 17 |
@@ -34,8 +33,7 @@ No training policy decision is made here. GPTBot, Google-Extended, ClaudeBot,
 CCBot and other unmatched tokens keep the existing wildcard policy: public
 content is allowed and the existing paths are blocked. Do not add a separate
 UA group with only `Allow: /`: specific groups do not inherit wildcard blocks.
-The named search group therefore repeats every retained restriction and adds
-the authenticated `/admin/codex-command` handler exception to HTML crawling.
+The named search group therefore repeats every retained restriction.
 
 OAI-SearchBot controls search discovery, GPTBot concerns potential model
 training, and ChatGPT-User performs user-triggered fetches for which robots.txt
